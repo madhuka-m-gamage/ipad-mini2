@@ -1,0 +1,48 @@
+/* Custom stylesheet for Madhuka iPad Mini 2 Companion Hub (1024x768 iOS 12 layout) */
+* { box-sizing: border-box; -webkit-tap-highlight-color: rgba(0,0,0,0); }
+html, body {
+  margin: 0; padding: 0;
+  background: #0f141d; color: #eef3fb;
+  font-family: -apple-system, Helvetica, Arial, sans-serif;
+  height: 100%; overflow-x: hidden;
+}
+.ipad-topbar {
+  display: -webkit-flex; display: flex;
+  -webkit-align-items: center; align-items: center;
+  -webkit-justify-content: space-between; justify-content: space-between;
+  background: #182232; border-bottom: 1px solid #2b3a52;
+  padding: 8px 14px; min-height: 46px;
+}
+.ipad-btn {
+  display: inline-block; background: #2663eb; color: #fff;
+  border: 0; border-radius: 8px; padding: 9px 14px;
+  font-size: 15px; font-weight: 600; text-decoration: none; cursor: pointer;
+}
+.ipad-btn-secondary { background: #2c3b53; }
+.ipad-btn-danger { background: #c93838; }
+.ipad-wrap { max-width: 960px; margin: 0 auto; padding: 20px; }
+.ipad-grid {
+  display: -webkit-flex; display: flex;
+  -webkit-flex-wrap: wrap; flex-wrap: wrap;
+  margin: -8px;
+}
+.ipad-tile {
+  width: 31%; min-width: 220px; margin: 8px;
+  background: #192334; border: 1px solid #2d3e58; border-radius: 14px;
+  padding: 18px; color: #eef3fb; text-decoration: none; display: block;
+}
+.ipad-tile strong { display: block; font-size: 19px; margin-bottom: 6px; }
+.ipad-tile span { color: #a7b6cc; font-size: 14px; }
+.ipad-card {
+  background: #192334; border: 1px solid #2d3e58; border-radius: 14px;
+  padding: 18px; margin-bottom: 16px;
+}
+.ipad-input {
+  background: #0d131c; color: #eef3fb; border: 1px solid #384d6d;
+  border-radius: 8px; padding: 9px 12px; font-size: 15px;
+}
+.ipad-stage {
+  position: relative; width: 100%; height: calc(100vh - 50px);
+  background: #000; overflow: hidden; text-align: center;
+}
+.ipad-canvas { max-width: 100%; max-height: 100%; touch-action: none; }
