@@ -17,6 +17,7 @@ from ipad_hub.profile import build_mobileconfig
 
 STATIC_DIR = Path(__file__).parent / "static"
 APP_ROUTES = ("/chrome", "/whatsapp", "/call", "/youtube", "/desktop")
+HUB_CONFIG_KEY = web.AppKey("hub_config", HubConfig)
 
 
 def create_http_bootstrap_app(config: HubConfig, tls: TlsBundle) -> web.Application:
@@ -81,7 +82,7 @@ def create_http_bootstrap_app(config: HubConfig, tls: TlsBundle) -> web.Applicat
 def create_https_hub_app(config: HubConfig) -> web.Application:
     """Create the HTTPS companion hub server (:8443) for iOS 12 WebClips."""
     app = web.Application()
-    app["hub_config"] = config
+    app[HUB_CONFIG_KEY] = config
 
     async def handle_launchpad(_request: web.Request) -> web.Response:
         dev = inspect_usb_ipad()
