@@ -34,7 +34,6 @@ def extract_jpeg_frames(buf: bytearray) -> list[bytes]:
 # --- xdg-desktop-portal session (user approves the share dialog each session) ---
 
 import asyncio
-import threading
 import time
 import uuid
 
@@ -218,8 +217,6 @@ class WaylandDesktopBridge:
             self.keysym(sym, False)
 
     async def stop(self) -> None:
-        import os
-
         if self._conn is not None and self.session_handle:
             try:
                 from gi.repository import Gio

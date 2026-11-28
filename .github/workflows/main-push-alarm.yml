@@ -1,0 +1,37 @@
+name: main push alarm
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  alarm:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Open an issue unless this is a staging merge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          ACTOR: ${{ github.actor }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          first_line=$(printf '%s\n' "$MESSAGE" | head -n1)
+          if printf '%s' "$first_line" | grep -Eq "^Merge pull request #[0-9]+ from ${REPO%%/*}/staging$"; then
+            echo "Staging merge: $first_line"
+            exit 0
+          fi
+          gh label create alarm --repo "$REPO" --color B60205 --description "Unexpected push to main" --force
+          gh issue create --repo "$REPO" --label alarm \
+            --title "Unexpected push to main: ${SHA:0:7}" \
+            --body "A push to \`main\` by @$ACTOR was not a \`staging\` merge commit.
+
+          Commit: $SHA
+          First line: \`$first_line\`
+
+          Expected: \`Merge pull request #N from ${REPO%%/*}/staging\`."
+          exit 1
