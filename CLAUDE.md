@@ -14,4 +14,7 @@ Follow [AGENTS.md](AGENTS.md) — its hard rules apply to Claude Code without ex
 - Merging into `main`: after a PR into `staging` merges, open (or reuse) the `staging` → `main` PR and ask the owner
   in chat whether to merge it. Only after an explicit yes for that PR, and with all checks green, run
   `gh pr merge <N> --merge` (merge commit only, never squash/rebase/`--admin`). One approval covers one merge.
+- CI's auto-merge into `staging` uses `GITHUB_TOKEN`, which doesn't trigger workflows, so an already-open
+  `staging` → `main` PR gets no checks for the new head. Before asking, run `gh pr close <N> && gh pr reopen <N>`
+  (or open a fresh PR) so `lint`, `test`, `build` and `check-source-branch` run on the current head.
 - Checks: `.venv/bin/ruff check .` and `.venv/bin/pytest -v`.
