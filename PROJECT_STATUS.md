@@ -24,11 +24,14 @@ All 6 core modules are implemented and verified (`19/19` pytest tests passing):
 6. **Ubuntu Wayland / Antigravity Remote Control** (`src/ipad_hub/desktop_bridge.py`, `src/ipad_hub/static/desktop.js`, `scripts/start_hub.sh`)
    - `xdg-desktop-portal` (`RemoteDesktop` + `ScreenCast`) + PipeWire GStreamer MJPEG stream (`/desktop`, `/api/desktop/start`, `/ws/desktop`) with touch tap, drag, 2-finger scroll, and keyboard forwarding.
 
+## Repository & CI
+
+Done per `SETUP_PLAN.md`: `main`, `staging`, `staging-claude` and `staging-antigravity` branches; CI (lint, test, build) with auto-merge into `staging`; `protect-main` and `protect-staging` rulesets; Claude GitHub App and claude.ai project connected. Flow: [docs/WORKFLOW.md](docs/WORKFLOW.md).
+
 ## What Is Next
 
 - **Live iPad E2E Verification:** Open `http://<lan-ip>:8080` in Safari on the iPad Mini 2, install `ipad-hub.mobileconfig`, enable Root CA trust in **Settings › General › About › Certificate Trust Settings**, and verify all 5 Home Screen icons (including an Android WebRTC call and GNOME Wayland screen-share approval).
 - **Optional Off-LAN Access:** Configure Tailscale or a tunnel for remote video calls and Antigravity control outside the local Wi-Fi network.
-- **Repository & CI Setup (Claude Code):** Initialize `main`, `staging`, `staging-claude`, GitHub Actions workflows, and branch protection rulesets per `SETUP_PLAN.md`.
 
 ## How to Run It
 
@@ -39,6 +42,7 @@ All 6 core modules are implemented and verified (`19/19` pytest tests passing):
 ```bash
 uv venv --python /usr/bin/python3 --system-site-packages .venv
 uv pip install -e ".[dev]"
+.venv/bin/ruff check .
 .venv/bin/pytest -v
 ./scripts/start_hub.sh
 ```
