@@ -1,0 +1,122 @@
+/* ES5 Remote Chrome & WhatsApp Web canvas controller for iOS 12.5.8 Safari */
+(function () {
+  var canvas = document.getElementById("chromeCanvas");
+  var ctx = canvas.getContext("2d");
+  var urlInput = document.getElementById("urlInput");
+  var goBtn = document.getElementById("goBtn");
+  var backBtn = document.getElementById("backBtn");
+  var waBtn = document.getElementById("waBtn");
+  var kbdBtn = document.getElementById("kbdBtn");
+  var kbdProxy = document.getElementById("kbdProxy");
+
+  var proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  var q = window.IPAD_CHROME_INITIAL
+    ? "?initial=" + encodeURIComponent(window.IPAD_CHROME_INITIAL)
+    : "";
+  var ws = new WebSocket(proto + "//" + window.location.host + "/ws/chrome" + q);
+
+  var img = new Image();
+  img.onload = function () {
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  };
+
+  ws.onmessage = function (ev) {
+    var msg = JSON.parse(ev.data);
+    if (msg.type === "frame") {
+      img.src = "data:image/jpeg;base64," + msg.data;
+    } else if (msg.type === "url" && document.activeElement !== urlInput) {
+      urlInput.value = msg.url;
+    }
+  };
+
+  function sendEvent(obj) {
+    if (ws && ws.readyState === 1) {
+      ws.send(JSON.stringify(obj));
+    }
+  }
+
+  function toCanvasCoords(clientX, clientY) {
+    var rect = canvas.getBoundingClientRect();
+    var x = Math.round(((clientX - rect.left) / rect.width) * canvas.width);
+    var y = Math.round(((clientY - rect.top) / rect.height) * canvas.height);
+    return { x: Math.max(0, Math.min(canvas.width, x)), y: Math.max(0, Math.min(canvas.height, y)) };
+  }
+
+  var touchStart = null;
+  var moved = false;
+
+  canvas.addEventListener("touchstart", function (ev) {
+    if (ev.touches.length === 1) {
+      touchStart = { x: ev.touches[0].clientX, y: ev.touches[0].clientY };
+      moved = false;
+    }
+    ev.preventDefault();
+  }, false);
+
+  canvas.addEventListener("touchmove", function (ev) {
+    if (ev.touches.length === 1 && touchStart) {
+      var dx = touchStart.x - ev.touches[0].clientX;
+      var dy = touchStart.y - ev.touches[0].clientY;
+      if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
+        moved = true;
+        var pt = toCanvasCoords(ev.touches[0].clientX, ev.touches[0].clientY);
+        sendEvent({ action: "scroll", x: pt.x, y: pt.y, deltaX: dx * 2, deltaY: dy * 2 });
+        touchStart = { x: ev.touches[0].clientX, y: ev.touches[0].clientY };
+      }
+    }
+    ev.preventDefault();
+  }, false);
+
+  canvas.addEventListener("touchend", function (ev) {
+    if (!moved && touchStart) {
+      var pt = toCanvasCoords(touchStart.x, touchStart.y);
+      sendEvent({ action: "tap", x: pt.x, y: pt.y });
+    }
+    touchStart = null;
+    ev.preventDefault();
+  }, false);
+
+  canvas.addEventListener("click", function (ev) {
+    var pt = toCanvasCoords(ev.clientX, ev.clientY);
+    sendEvent({ action: "tap", x: pt.x, y: pt.y });
+  }, false);
+
+  function navigateCurrent() {
+    var val = urlInput.value;
+    if (!val) { return; }
+    if (val.indexOf(" ") !== -1 || val.indexOf(".") === -1) {
+      val = "https://www.google.com/search?q=" + encodeURIComponent(val);
+    }
+    sendEvent({ action: "navigate", url: val });
+    urlInput.blur();
+  }
+
+  goBtn.onclick = navigateCurrent;
+  urlInput.onkeydown = function (ev) {
+    if (ev.keyCode === 13) { navigateCurrent(); }
+  };
+  backBtn.onclick = function () { sendEvent({ action: "back" }); };
+  waBtn.onclick = function () { sendEvent({ action: "navigate", url: "https://web.whatsapp.com" }); };
+
+  kbdBtn.onclick = function () {
+    kbdProxy.value = "";
+    kbdProxy.focus();
+  };
+
+  kbdProxy.addEventListener("input", function () {
+    if (kbdProxy.value) {
+      sendEvent({ action: "text", text: kbdProxy.value });
+      kbdProxy.value = "";
+    }
+  }, false);
+
+  kbdProxy.addEventListener("keydown", function (ev) {
+    if (ev.keyCode === 13) {
+      sendEvent({ action: "key", key: "Enter" });
+      ev.preventDefault();
+    } else if (ev.keyCode === 8) {
+      sendEvent({ action: "key", key: "Backspace" });
+      ev.preventDefault();
+    }
+  }, false);
+})();
