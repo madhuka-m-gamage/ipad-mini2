@@ -11,7 +11,7 @@
 - CI before auto-merge: `lint`, `test` (`pytest -v`), `build` (`python -m build` / editable install)
 
 ## Branches
-- `main`: production (created, default branch, protected by the `protect-main` ruleset). Only PRs from `staging`, merged by the owner with "Create a merge commit".
+- `main`: production (created, default branch, protected by the `protect-main` ruleset). Only PRs from `staging`, merged with "Create a merge commit" by the owner, or by Claude Code after the owner approves that merge in chat.
 - `staging`: pre-production (created; protected by the `protect-staging` ruleset). Only PRs from `staging-claude` / `staging-antigravity`, merged automatically after CI passes.
 - `staging-claude`: Claude Code (created). Task branches `claude/<task>`.
 - `staging-antigravity`: Antigravity (already created and pushed). Task branches `antigravity/<task>`.

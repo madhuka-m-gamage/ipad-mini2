@@ -4,7 +4,7 @@
 
 | Branch | Role | Who writes to it |
 |---|---|---|
-| `main` | Production | Only PRs from `staging`, merged by the owner with **Create a merge commit** |
+| `main` | Production | Only PRs from `staging`, merged with **Create a merge commit** by the owner, or by Claude Code after the owner approves in chat |
 | `staging` | Pre-production | Only PRs from `staging-claude` / `staging-antigravity`, auto-merged after CI passes |
 | `staging-claude` | Claude Code integration | Claude Code (task branches `claude/<task>`) |
 | `staging-antigravity` | Antigravity integration | Antigravity (task branches `antigravity/<task>`) |
@@ -31,8 +31,9 @@
 
 ## Releasing
 
-The owner opens (or reviews) the `staging` → `main` PR, checks CI, and merges it with **Create a merge commit**.
-Agents never merge into `main`.
+After work lands in `staging`, Claude Code opens (or reuses) the `staging` → `main` PR and asks the owner in chat.
+On an explicit yes, with all checks green, it merges with a merge commit (`gh pr merge <N> --merge`).
+The owner can also merge it in GitHub. Antigravity and other agents never merge into `main`.
 
 ## Hosting
 
