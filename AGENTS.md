@@ -8,7 +8,8 @@ Full flow: [docs/WORKFLOW.md](docs/WORKFLOW.md).
 - Never push to `main` or `staging`. Push only to your agent branch (`staging-claude` / `staging-antigravity`)
   or your task branches (`claude/<task>`, `antigravity/<task>`).
 - Never force-push.
-- Never merge into `main`; only the owner does that.
+- Never merge into `main` on your own. The only exception is Claude Code, which may merge a `staging` → `main`
+  PR after the owner approves that specific merge in chat (see [CLAUDE.md](CLAUDE.md)).
 - Never change repository settings, rulesets, secrets or GitHub Apps. Put needed changes in
   `github-settings-commands.sh` or a checklist for the owner.
 - Never commit secrets. `.env*` is gitignored; `.env.example` holds names only.
