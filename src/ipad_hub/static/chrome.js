@@ -1,7 +1,6 @@
 /* ES5 Remote Chrome & WhatsApp Web canvas controller for iOS 12.5.8 Safari */
 (function () {
   var canvas = document.getElementById("chromeCanvas");
-  var ctx = canvas.getContext("2d");
   var urlInput = document.getElementById("urlInput");
   var goBtn = document.getElementById("goBtn");
   var backBtn = document.getElementById("backBtn");
@@ -17,35 +16,13 @@
   var ws = new WebSocket(proto + "//" + window.location.host + "/ws/chrome" + q);
 
   ws.binaryType = "blob";
-  var URLApi = window.URL || window.webkitURL;
-  var img = new Image();
-  var frameUrl = null;
-
-  var nextBlob = null;
-
-  function decode(blob) {
-    frameUrl = URLApi.createObjectURL(blob);
-    img.src = frameUrl;
-  }
-  function frameDone() {
-    if (frameUrl) { URLApi.revokeObjectURL(frameUrl); frameUrl = null; }
-    if (nextBlob) { var b = nextBlob; nextBlob = null; decode(b); }
-  }
-  img.onload = function () {
-    if (canvas.width !== img.width || canvas.height !== img.height) {
-      canvas.width = img.width;
-      canvas.height = img.height;
-    }
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    frameDone();
-  };
-  img.onerror = frameDone;
+  var sink = window.IpadUI.frameSink(canvas);
 
   ws.onmessage = function (ev) {
     if (typeof ev.data !== "string") {
       // Ack on arrival so the next frame travels while this one decodes; only the newest waits.
       sendEvent({ action: "frameAck" });
-      if (frameUrl) { nextBlob = ev.data; } else { decode(ev.data); }
+      sink.push(ev.data);
       return;
     }
     var msg = JSON.parse(ev.data);
@@ -57,6 +34,7 @@
       if (msg.popup) { showBanner("Showing the call window", true); }
       winBtn.style.display = msg.hasPopup ? "" : "none";
       winBtn.textContent = msg.popup ? "Show chats" : "Show call";
+      if (msg.popup) { window.IpadUI.openBar(); }
       window.IpadUI.refresh();
     }
   };
@@ -106,31 +84,6 @@
     return { x: Math.max(0, Math.min(canvas.width, x)), y: Math.max(0, Math.min(canvas.height, y)) };
   }
 
-  var touchStart = null;
-  var moved = false;
-
-  canvas.addEventListener("touchstart", function (ev) {
-    if (ev.touches.length === 1) {
-      touchStart = { x: ev.touches[0].clientX, y: ev.touches[0].clientY };
-      moved = false;
-    }
-    ev.preventDefault();
-  }, false);
-
-  canvas.addEventListener("touchmove", function (ev) {
-    if (ev.touches.length === 1 && touchStart) {
-      var dx = touchStart.x - ev.touches[0].clientX;
-      var dy = touchStart.y - ev.touches[0].clientY;
-      if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
-        moved = true;
-        var pt = toCanvasCoords(ev.touches[0].clientX, ev.touches[0].clientY);
-        sendEvent({ action: "scroll", x: pt.x, y: pt.y, deltaX: dx * 2, deltaY: dy * 2 });
-        touchStart = { x: ev.touches[0].clientX, y: ev.touches[0].clientY };
-      }
-    }
-    ev.preventDefault();
-  }, false);
-
   var ripple = document.createElement("div");
   ripple.style.cssText = "position:fixed;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:22px;" +
     "background:rgba(38,99,235,0.45);pointer-events:none;display:none;z-index:40";
@@ -145,11 +98,40 @@
     rippleTimer = setTimeout(function () { ripple.style.display = "none"; }, 250);
   }
 
+  var scroller = window.IpadUI.coalesce(function (dx, dy, x, y) {
+    sendEvent({ action: "scroll", x: x, y: y, deltaX: dx, deltaY: dy });
+  });
+  var touchStart = null;
+  var moved = false;
+
+  canvas.addEventListener("touchstart", function (ev) {
+    if (ev.touches.length === 1) {
+      touchStart = { x: ev.touches[0].clientX, y: ev.touches[0].clientY };
+      moved = false;
+      showRipple(touchStart.x, touchStart.y);
+    }
+    ev.preventDefault();
+  }, false);
+
+  canvas.addEventListener("touchmove", function (ev) {
+    if (ev.touches.length === 1 && touchStart) {
+      var dx = touchStart.x - ev.touches[0].clientX;
+      var dy = touchStart.y - ev.touches[0].clientY;
+      if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
+        if (!moved) { ripple.style.display = "none"; }
+        moved = true;
+        var pt = toCanvasCoords(ev.touches[0].clientX, ev.touches[0].clientY);
+        scroller.add(dx * 2, dy * 2, pt.x, pt.y);
+        touchStart = { x: ev.touches[0].clientX, y: ev.touches[0].clientY };
+      }
+    }
+    ev.preventDefault();
+  }, false);
+
   canvas.addEventListener("touchend", function (ev) {
     if (!moved && touchStart) {
       var pt = toCanvasCoords(touchStart.x, touchStart.y);
       sendEvent({ action: "tap", x: pt.x, y: pt.y });
-      showRipple(touchStart.x, touchStart.y);
     }
     touchStart = null;
     ev.preventDefault();

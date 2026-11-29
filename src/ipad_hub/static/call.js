@@ -28,8 +28,22 @@
     if (flipBtn) { flipBtn.textContent = window.IpadCamera.describe(localStream, facing); }
   }
 
+  // Once connected, the call controls fade after a quiet spell and come back on any touch.
+  var stage = document.getElementById("callStage");
+  var connected = false;
+  var idleTimer = null;
+  function wake() {
+    stage.className = stage.className.replace(" ipad-idle", "");
+    if (idleTimer) { clearTimeout(idleTimer); }
+    idleTimer = connected ? setTimeout(function () { stage.className += " ipad-idle"; }, 5000) : null;
+  }
+  stage.addEventListener("touchstart", wake, false);
+  stage.addEventListener("mousemove", wake, false);
+
   function setStatus(txt) {
     if (statusEl) { statusEl.textContent = txt; }
+    connected = txt === "Connected";
+    wake();
   }
 
   function send(obj) {
@@ -102,8 +116,14 @@
     ws.onmessage = function (ev) {
       var msg = JSON.parse(ev.data);
       if (msg.type === "joined") {
-        setStatus(msg.peers === 1 ? "Waiting. Send the link above to the other phone" : "Joining call...");
+        if (msg.peers === 1) {
+          setStatus("Waiting. Copy the link from the top panel");
+          window.IpadUI.openBar(true);
+        } else {
+          setStatus("Joining call...");
+        }
       } else if (msg.type === "peer-joined") {
+        window.IpadUI.closeBar();
         setStatus("Other person joined, connecting...");
         createPeer(true);
       } else if (msg.type === "offer") {

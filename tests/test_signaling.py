@@ -98,3 +98,18 @@ async def test_call_config_includes_turn_when_configured(aiohttp_client, tmp_pat
     servers = (await (await client.get("/api/call/config")).json())["iceServers"]
     assert servers[0]["urls"].startswith("stun:")
     assert servers[1] == {"urls": "turn:turn.example:3478", "username": "u", "credential": "p"}
+
+
+async def test_call_page_puts_link_in_pull_panel_and_fades_controls(aiohttp_client, tmp_path: Path):
+    import re
+
+    from ipad_hub.signaling import create_public_call_app
+
+    cfg = HubConfig(host_ip="127.0.0.1", data_dir=tmp_path)
+    for app in (create_https_hub_app(cfg), create_public_call_app(cfg)):
+        client = await aiohttp_client(app)
+        html = await (await client.get("/call/abcdEFGH1234")).text()
+        assert "id='pullBar'" in html
+        assert html.index("pullBar") < html.index("shareUrlBox") < html.index("pullTab")
+        assert "ipad-fade" in re.search(r"class='([^']*ipad-callbar[^']*)'", html).group(1)
+        assert "ipad-fade" in re.search(r"<div id='callStatus' class='([^']*)'", html).group(1)
