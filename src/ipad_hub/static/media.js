@@ -132,5 +132,16 @@
   };
   flipBtn.onclick = flip;
 
+  var volLabel = document.getElementById("volLabel");
+  var gain = 2;
+  function setGain(value) {
+    post("/api/media/volume", { gain: value }, function (err, res) {
+      if (!err) { gain = res.gain; volLabel.textContent = Math.round(gain * 100) + "%"; }
+    });
+  }
+  document.getElementById("volUpBtn").onclick = function () { setGain(gain + 0.5); };
+  document.getElementById("volDownBtn").onclick = function () { setGain(gain - 0.5); };
+  setGain(gain);
+
   setStatus("Tap Start before a call so you hear and talk from the iPad");
 })();

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import array
 import asyncio
 import contextlib
 import fractions
@@ -19,6 +20,10 @@ FRAME_SAMPLES = 960
 FRAME_BYTES = FRAME_SAMPLES * CHANNELS * 2
 
 MEDIA_PEERS_KEY = web.AppKey("media_peers", set)
+SPEAKER_GAIN_KEY = web.AppKey("speaker_gain", dict)
+DEFAULT_GAIN = 2.0
+MIN_GAIN = 1.0
+MAX_GAIN = 4.0
 
 
 def _pulse_raw_args(tool: str, device: str) -> list[str]:
@@ -52,6 +57,20 @@ def video_frame_to_yuv420p(frame: av.VideoFrame, size: tuple[int, int] = CAMERA_
     return bytes(out)
 
 
+def apply_gain(pcm: bytes, gain: float) -> bytes:
+    """Boost s16 PCM, clipping instead of wrapping; iOS plays WebRTC audio quietly while the mic is on."""
+    if gain == 1.0:
+        return pcm
+    samples = array.array("h", pcm)
+    return array.array(
+        "h", [32767 if v * gain > 32767 else -32768 if v * gain < -32768 else int(v * gain) for v in samples]
+    ).tobytes()
+
+
+def clamp_gain(value: float) -> float:
+    return round(max(MIN_GAIN, min(MAX_GAIN, value)), 2)
+
+
 def pcm_to_audio_frame(pcm: bytes, pts: int) -> av.AudioFrame:
     frame = av.AudioFrame(format="s16", layout="stereo", samples=FRAME_SAMPLES)
     frame.planes[0].update(pcm)
@@ -66,8 +85,9 @@ class SpeakerTrack(MediaStreamTrack):
 
     kind = "audio"
 
-    def __init__(self) -> None:
+    def __init__(self, gain: dict[str, float] | None = None) -> None:
         super().__init__()
+        self._gain = gain if gain is not None else {"value": 1.0}
         self._proc: asyncio.subprocess.Process | None = None
         self._pts = 0
 
@@ -84,7 +104,7 @@ class SpeakerTrack(MediaStreamTrack):
         except asyncio.IncompleteReadError as exc:
             self.stop()
             raise MediaStreamError from exc
-        frame = pcm_to_audio_frame(pcm, self._pts)
+        frame = pcm_to_audio_frame(apply_gain(pcm, self._gain["value"]), self._pts)
         self._pts += FRAME_SAMPLES
         return frame
 
@@ -131,6 +151,8 @@ def register_media_bridge_routes(app: web.Application) -> None:
     """Mount POST /api/media/offer; one iPad media session at a time."""
     peers: set[RTCPeerConnection] = set()
     app[MEDIA_PEERS_KEY] = peers
+    gain = {"value": DEFAULT_GAIN}
+    app[SPEAKER_GAIN_KEY] = gain
 
     async def _close_all() -> None:
         for pc in list(peers):
@@ -167,7 +189,7 @@ def register_media_bridge_routes(app: web.Application) -> None:
                     await pc.close()
 
         await pc.setRemoteDescription(RTCSessionDescription(sdp=body["sdp"], type=body["type"]))
-        pc.addTrack(SpeakerTrack())
+        pc.addTrack(SpeakerTrack(gain))
         answer = await pc.createAnswer()
         await pc.setLocalDescription(answer)
         return web.json_response({"sdp": pc.localDescription.sdp, "type": pc.localDescription.type})
@@ -176,5 +198,11 @@ def register_media_bridge_routes(app: web.Application) -> None:
         await _close_all()
         return web.json_response({"ok": True})
 
+    async def handle_volume(request: web.Request) -> web.Response:
+        body = await request.json()
+        gain["value"] = clamp_gain(float(body.get("gain", gain["value"])))
+        return web.json_response({"gain": gain["value"]})
+
     app.router.add_post("/api/media/offer", handle_offer)
+    app.router.add_post("/api/media/volume", handle_volume)
     app.router.add_post("/api/media/hangup", handle_hangup)

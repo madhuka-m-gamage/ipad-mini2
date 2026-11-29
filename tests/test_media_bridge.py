@@ -49,3 +49,22 @@ async def test_hangup_without_session_is_ok(aiohttp_client, tmp_path):
     client = await aiohttp_client(app)
     resp = await client.post("/api/media/hangup")
     assert resp.status == 200
+
+
+def test_apply_gain_boosts_and_clips():
+    import array
+
+    from ipad_hub.media_bridge import apply_gain
+
+    pcm = array.array("h", [1000, -1000, 20000, -20000]).tobytes()
+    out = array.array("h", apply_gain(pcm, 2.0))
+    assert list(out) == [2000, -2000, 32767, -32768]
+    assert apply_gain(pcm, 1.0) == pcm
+
+
+async def test_volume_endpoint_clamps_gain(aiohttp_client, tmp_path):
+    app = create_https_hub_app(HubConfig(host_ip="127.0.0.1", data_dir=tmp_path))
+    client = await aiohttp_client(app)
+    assert (await (await client.post("/api/media/volume", json={"gain": 3})).json()) == {"gain": 3.0}
+    assert (await (await client.post("/api/media/volume", json={"gain": 9})).json()) == {"gain": 4.0}
+    assert (await (await client.post("/api/media/volume", json={"gain": 0})).json()) == {"gain": 1.0}

@@ -20,9 +20,15 @@
   var img = new Image();
   var frameUrl = null;
 
+  var nextBlob = null;
+
+  function decode(blob) {
+    frameUrl = URLApi.createObjectURL(blob);
+    img.src = frameUrl;
+  }
   function frameDone() {
     if (frameUrl) { URLApi.revokeObjectURL(frameUrl); frameUrl = null; }
-    sendEvent({ action: "frameAck" });
+    if (nextBlob) { var b = nextBlob; nextBlob = null; decode(b); }
   }
   img.onload = function () {
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
@@ -32,8 +38,9 @@
 
   ws.onmessage = function (ev) {
     if (typeof ev.data !== "string") {
-      frameUrl = URLApi.createObjectURL(ev.data);
-      img.src = frameUrl;
+      // Ack on arrival so the next frame travels while this one decodes; only the newest waits.
+      sendEvent({ action: "frameAck" });
+      if (frameUrl) { nextBlob = ev.data; } else { decode(ev.data); }
       return;
     }
     var msg = JSON.parse(ev.data);
@@ -99,10 +106,25 @@
     ev.preventDefault();
   }, false);
 
+  var ripple = document.createElement("div");
+  ripple.style.cssText = "position:fixed;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:22px;" +
+    "background:rgba(38,99,235,0.45);pointer-events:none;display:none;z-index:40";
+  document.body.appendChild(ripple);
+  var rippleTimer = null;
+
+  function showRipple(x, y) {
+    ripple.style.left = x + "px";
+    ripple.style.top = y + "px";
+    ripple.style.display = "block";
+    if (rippleTimer) { clearTimeout(rippleTimer); }
+    rippleTimer = setTimeout(function () { ripple.style.display = "none"; }, 250);
+  }
+
   canvas.addEventListener("touchend", function (ev) {
     if (!moved && touchStart) {
       var pt = toCanvasCoords(touchStart.x, touchStart.y);
       sendEvent({ action: "tap", x: pt.x, y: pt.y });
+      showRipple(touchStart.x, touchStart.y);
     }
     touchStart = null;
     ev.preventDefault();
