@@ -1,6 +1,6 @@
 # Plan: WhatsApp calls on the iPad, and Android video calls by link
 
-Date: 2026-11-29. Status: proposed. Owner: Madhuka. Builder: Claude Code (on the Ubuntu laptop).
+Date: 2026-11-29. Status: built (PRs #9 to #13); waiting on the owner's live tests. Owner: Madhuka. Builder: Claude Code (on the Ubuntu laptop).
 
 ## Goals, in priority order
 
