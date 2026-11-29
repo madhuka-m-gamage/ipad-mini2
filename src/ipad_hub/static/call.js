@@ -25,12 +25,18 @@
   var retryDelay = 1000;
 
   function videoConstraints() {
-    // Same small size and frame rate for both cameras; bigger back-camera frames add delay on the iPad Mini 2.
-    return { facingMode: facing, width: { ideal: 640, max: 640 }, height: { ideal: 480, max: 480 }, frameRate: { ideal: 24, max: 24 } };
+    return { facingMode: facing, width: 640, height: 480 };
   }
 
-  function labelFlip() {
-    if (flipBtn) { flipBtn.textContent = facing === "user" ? "Camera: Front" : "Camera: Back"; }
+  function labelFlip(stream) {
+    if (!flipBtn) { return; }
+    var label = facing === "user" ? "Camera: Front" : "Camera: Back";
+    var track = stream && stream.getVideoTracks()[0];
+    var settings = track && track.getSettings ? track.getSettings() : null;
+    if (settings && settings.width) {
+      label += " " + settings.width + "x" + settings.height + (settings.frameRate ? " " + Math.round(settings.frameRate) + "fps" : "");
+    }
+    flipBtn.textContent = label;
   }
 
   function setStatus(txt) {
@@ -159,6 +165,7 @@
     navigator.mediaDevices.getUserMedia({ video: videoConstraints(), audio: true })
       .then(function (stream) {
         localStream = stream;
+        labelFlip(stream);
         localVideo.srcObject = stream;
         connectSignaling();
       })
@@ -177,6 +184,7 @@
       var oldTracks = localStream.getVideoTracks();
       for (var i = 0; i < oldTracks.length; i++) { oldTracks[i].stop(); localStream.removeTrack(oldTracks[i]); }
       localStream.addTrack(newTrack);
+      labelFlip(localStream);
       localVideo.srcObject = localStream;
       if (pc && pc.getSenders) {
         var senders = pc.getSenders();

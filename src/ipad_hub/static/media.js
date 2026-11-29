@@ -14,12 +14,18 @@
   var camOff = false;
 
   function videoConstraints() {
-    // Same small size and frame rate for both cameras; bigger back-camera frames add delay on the iPad Mini 2.
-    return { facingMode: facing, width: { ideal: 640, max: 640 }, height: { ideal: 480, max: 480 }, frameRate: { ideal: 24, max: 24 } };
+    return { facingMode: facing, width: 640, height: 480 };
   }
 
-  function labelFlip() {
-    if (flipBtn) { flipBtn.textContent = facing === "user" ? "Camera: Front" : "Camera: Back"; }
+  function labelFlip(stream) {
+    if (!flipBtn) { return; }
+    var label = facing === "user" ? "Camera: Front" : "Camera: Back";
+    var track = stream && stream.getVideoTracks()[0];
+    var settings = track && track.getSettings ? track.getSettings() : null;
+    if (settings && settings.width) {
+      label += " " + settings.width + "x" + settings.height + (settings.frameRate ? " " + Math.round(settings.frameRate) + "fps" : "");
+    }
+    flipBtn.textContent = label;
   }
 
   function setStatus(txt) {
@@ -75,6 +81,7 @@
     setStatus("Asking for camera and mic...");
     getMedia(true).then(function (s) {
       stream = s;
+      labelFlip(s);
       pc = new RTCPeerConnection({ iceServers: [] });
       var tracks = s.getTracks();
       for (var i = 0; i < tracks.length; i++) { pc.addTrack(tracks[i], s); }
@@ -125,6 +132,7 @@
         }
       }
       stream.addTrack(newTrack);
+      labelFlip(stream);
       newTrack.enabled = !camOff;
     }).catch(function () {
       facing = facing === "user" ? "environment" : "user";
