@@ -36,6 +36,12 @@ def build_chrome_launch_args(
         "--no-first-run",
         "--no-default-browser-check",
         "--disable-dev-shm-usage",
+        # Keep WhatsApp's main page running while its call window is in front; a frozen main page
+        # leaves the call window blank.
+        "--disable-renderer-backgrounding",
+        "--disable-background-timer-throttling",
+        "--disable-backgrounding-occluded-windows",
+        "--disable-features=IntensiveWakeUpThrottling,CalculateNativeWinOcclusion",
         "--use-fake-ui-for-media-stream",
         "--autoplay-policy=no-user-gesture-required",
         "https://www.google.com",
@@ -418,6 +424,22 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
                         await ws.send_json(event)
 
         async def wait_for_switch(target_id: str) -> None:
+            if target_id == main_id:
+                await poll_for_switch(target_id)
+                return
+            # While a call window is shown, keep WhatsApp's main page awake: it drives the call window.
+            async with aiohttp.ClientSession() as keep_session:
+                async with keep_session.ws_connect(main_ws_url, max_msg_size=16 * 1024 * 1024) as main_cdp:
+                    await send_cmd(main_cdp, "Emulation.setFocusEmulationEnabled", {"enabled": True})
+                    poll = asyncio.create_task(poll_for_switch(target_id))
+                    try:
+                        while not poll.done():
+                            await send_cmd(main_cdp, "Page.setWebLifecycleState", {"state": "active"})
+                            await asyncio.wait({poll}, timeout=2.0)
+                    finally:
+                        poll.cancel()
+
+        async def poll_for_switch(target_id: str) -> None:
             while True:
                 await asyncio.sleep(0.5)
                 target = picker.choose(await mgr.list_pages())
