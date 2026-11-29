@@ -208,6 +208,7 @@
       shareBox.focus();
       shareBox.setSelectionRange(0, shareBox.value.length);
       try { document.execCommand("copy"); setStatus("Link copied. Paste it into a WhatsApp chat."); } catch (e) {}
+      shareBox.blur();
     };
   }
   if (flipBtn) { flipBtn.onclick = flipCamera; }
