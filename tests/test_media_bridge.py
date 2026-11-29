@@ -40,6 +40,7 @@ async def test_whatsapp_page_loads_media_controls(aiohttp_client, tmp_path):
     client = await aiohttp_client(app)
     text = await (await client.get("/whatsapp")).text()
     assert "/static/media.js" in text and "mediaBtn" in text
+    assert "/static/camera.js" in text and "sizeBtn" in text
     chrome_text = await (await client.get("/chrome")).text()
     assert "/static/media.js" not in chrome_text
 

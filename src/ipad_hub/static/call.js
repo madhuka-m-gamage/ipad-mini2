@@ -24,19 +24,8 @@
   var isCaller = false;
   var retryDelay = 1000;
 
-  function videoConstraints() {
-    return { facingMode: facing, width: 640, height: 480 };
-  }
-
-  function labelFlip(stream) {
-    if (!flipBtn) { return; }
-    var label = facing === "user" ? "Camera: Front" : "Camera: Back";
-    var track = stream && stream.getVideoTracks()[0];
-    var settings = track && track.getSettings ? track.getSettings() : null;
-    if (settings && settings.width) {
-      label += " " + settings.width + "x" + settings.height + (settings.frameRate ? " " + Math.round(settings.frameRate) + "fps" : "");
-    }
-    flipBtn.textContent = label;
+  function labelFlip() {
+    if (flipBtn) { flipBtn.textContent = window.IpadCamera.describe(localStream, facing); }
   }
 
   function setStatus(txt) {
@@ -162,10 +151,10 @@
       connectSignaling();
       return;
     }
-    navigator.mediaDevices.getUserMedia({ video: videoConstraints(), audio: true })
+    window.IpadCamera.open(null, facing, "normal", true)
       .then(function (stream) {
         localStream = stream;
-        labelFlip(stream);
+        labelFlip();
         localVideo.srcObject = stream;
         connectSignaling();
       })
@@ -177,27 +166,20 @@
 
   function flipCamera() {
     if (!localStream) { return; }
+    var prevFacing = facing;
     facing = facing === "user" ? "environment" : "user";
-    labelFlip();
-    navigator.mediaDevices.getUserMedia({ video: videoConstraints() }).then(function (s) {
-      var newTrack = s.getVideoTracks()[0];
-      var oldTracks = localStream.getVideoTracks();
-      for (var i = 0; i < oldTracks.length; i++) { oldTracks[i].stop(); localStream.removeTrack(oldTracks[i]); }
-      localStream.addTrack(newTrack);
-      labelFlip(localStream);
-      localVideo.srcObject = localStream;
-      if (pc && pc.getSenders) {
-        var senders = pc.getSenders();
-        for (var j = 0; j < senders.length; j++) {
-          if (senders[j].track === null || (senders[j].track && senders[j].track.kind === "video")) {
-            senders[j].replaceTrack(newTrack);
-          }
-        }
-      }
-    }).catch(function () {
-      facing = facing === "user" ? "environment" : "user";
+    window.IpadCamera.open(localStream, facing, "normal", true).then(function (s) {
+      localStream = s;
+      var audio = s.getAudioTracks();
+      for (var i = 0; i < audio.length; i++) { audio[i].enabled = !muted; }
+      localVideo.srcObject = s;
+      window.IpadCamera.replaceSenderTracks(pc, s);
       labelFlip();
-      setStatus("Could not switch camera");
+    }).catch(function (err) {
+      facing = prevFacing;
+      localStream = null;
+      labelFlip();
+      setStatus("Could not switch camera (" + (err && err.name) + "), tap Reset");
     });
   }
 

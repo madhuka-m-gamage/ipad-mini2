@@ -4,28 +4,20 @@
   var micBtn = document.getElementById("micBtn");
   var camBtn = document.getElementById("camBtn");
   var flipBtn = document.getElementById("flipBtn");
+  var sizeBtn = document.getElementById("sizeBtn");
   var statusEl = document.getElementById("mediaStatus");
   var audioEl = document.getElementById("callAudio");
 
   var pc = null;
   var stream = null;
   var facing = "user";
+  var size = "small";
   var micMuted = false;
   var camOff = false;
 
-  function videoConstraints() {
-    return { facingMode: facing, width: 640, height: 480 };
-  }
-
-  function labelFlip(stream) {
-    if (!flipBtn) { return; }
-    var label = facing === "user" ? "Camera: Front" : "Camera: Back";
-    var track = stream && stream.getVideoTracks()[0];
-    var settings = track && track.getSettings ? track.getSettings() : null;
-    if (settings && settings.width) {
-      label += " " + settings.width + "x" + settings.height + (settings.frameRate ? " " + Math.round(settings.frameRate) + "fps" : "");
-    }
-    flipBtn.textContent = label;
+  function labelCamera() {
+    if (flipBtn) { flipBtn.textContent = window.IpadCamera.describe(stream, facing); }
+    if (sizeBtn) { sizeBtn.textContent = size === "small" ? "Size: Small" : "Size: Normal"; }
   }
 
   function setStatus(txt) {
@@ -43,13 +35,6 @@
     xhr.send(JSON.stringify(body || {}));
   }
 
-  function getMedia(withVideo) {
-    return navigator.mediaDevices.getUserMedia({
-      audio: true,
-      video: withVideo ? videoConstraints() : false
-    });
-  }
-
   function waitForIce(peer) {
     return new Promise(function (resolve) {
       if (peer.iceGatheringState === "complete") { resolve(); return; }
@@ -62,11 +47,8 @@
 
   function stop() {
     if (pc) { try { pc.close(); } catch (e) {} pc = null; }
-    if (stream) {
-      var tracks = stream.getTracks();
-      for (var i = 0; i < tracks.length; i++) { tracks[i].stop(); }
-      stream = null;
-    }
+    window.IpadCamera.stopTracks(stream);
+    stream = null;
     post("/api/media/hangup", {}, function () {});
     mediaBtn.textContent = "Start iPad audio";
     setStatus("Off: calls use the laptop's silent virtual devices");
@@ -79,9 +61,9 @@
     }
     audioEl.play().catch(function () {});
     setStatus("Asking for camera and mic...");
-    getMedia(true).then(function (s) {
+    window.IpadCamera.open(null, facing, size, true).then(function (s) {
       stream = s;
-      labelFlip(s);
+      labelCamera();
       pc = new RTCPeerConnection({ iceServers: [] });
       var tracks = s.getTracks();
       for (var i = 0; i < tracks.length; i++) { pc.addTrack(tracks[i], s); }
@@ -117,27 +99,26 @@
     for (var i = 0; i < tracks.length; i++) { tracks[i].enabled = enabled; }
   }
 
-  function flip() {
-    if (!stream || !pc || !pc.getSenders) { return; }
-    facing = facing === "user" ? "environment" : "user";
-    labelFlip();
-    navigator.mediaDevices.getUserMedia({ video: videoConstraints() }).then(function (s) {
-      var newTrack = s.getVideoTracks()[0];
-      var senders = pc.getSenders();
-      for (var i = 0; i < senders.length; i++) {
-        if (senders[i].track && senders[i].track.kind === "video") {
-          senders[i].track.stop();
-          stream.removeTrack(senders[i].track);
-          senders[i].replaceTrack(newTrack);
-        }
-      }
-      stream.addTrack(newTrack);
-      labelFlip(stream);
-      newTrack.enabled = !camOff;
-    }).catch(function () {
-      facing = facing === "user" ? "environment" : "user";
-      labelFlip();
-      setStatus("Could not switch camera");
+  function reopen(nextFacing, nextSize) {
+    var prevFacing = facing;
+    var prevSize = size;
+    facing = nextFacing;
+    size = nextSize;
+    if (!stream || !pc) { labelCamera(); return; }
+    setStatus("Switching camera...");
+    window.IpadCamera.open(stream, facing, size, true).then(function (s) {
+      stream = s;
+      window.IpadCamera.replaceSenderTracks(pc, s);
+      setTrackEnabled("audio", !micMuted);
+      setTrackEnabled("video", !camOff);
+      labelCamera();
+      setStatus("On: iPad camera, mic and speaker are live");
+    }).catch(function (err) {
+      facing = prevFacing;
+      size = prevSize;
+      stop();
+      labelCamera();
+      setStatus("Could not switch camera (" + (err && err.name) + "), tap Start again");
     });
   }
 
@@ -152,8 +133,9 @@
     setTrackEnabled("video", !camOff);
     camBtn.textContent = camOff ? "Camera on" : "Camera off";
   };
-  flipBtn.onclick = flip;
-  labelFlip();
+  flipBtn.onclick = function () { reopen(facing === "user" ? "environment" : "user", size); };
+  if (sizeBtn) { sizeBtn.onclick = function () { reopen(facing, size === "small" ? "normal" : "small"); }; }
+  labelCamera();
 
   var volLabel = document.getElementById("volLabel");
   var gain = 2;

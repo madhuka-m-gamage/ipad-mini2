@@ -13,7 +13,7 @@ from ipad_hub.config import HubConfig
 ROOMS_KEY = web.AppKey("call_rooms", dict[str, list[web.WebSocketResponse]])
 STATIC_DIR = Path(__file__).parent / "static"
 ROOM_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
-PUBLIC_STATIC_FILES = ("call.js", "hub.css")
+PUBLIC_STATIC_FILES = ("call.js", "camera.js", "hub.css")
 
 # One registry for the LAN hub and the public call-only app, so the iPad and the Android phone meet.
 _SHARED_ROOMS: dict[str, list[web.WebSocketResponse]] = {}
@@ -76,7 +76,7 @@ def _call_html(room_id: str, share_base: str, can_create: bool) -> str:
         "style='position:absolute;left:14px;bottom:14px;width:360px;font-size:13px'>"
         "</div>"
         f"<script>window.IPAD_CALL_ROOM = {room_id!r}; window.IPAD_CALL_SHARE_BASE = {share_base!r};</script>"
-        "<script src='/static/call.js'></script>"
+        "<script src='/static/camera.js'></script><script src='/static/call.js'></script>"
         "</body></html>"
     )
 
