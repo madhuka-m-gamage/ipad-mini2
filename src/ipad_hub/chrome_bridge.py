@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
+import time
 from pathlib import Path
 from typing import Any
 import aiohttp
 from aiohttp import WSMsgType, web
 
 from ipad_hub.config import HubConfig
+from ipad_hub.media_devices import chrome_media_env, prefer_virtual_camera
 
 CHROME_MGR_KEY = web.AppKey("chrome_manager", "ChromeSessionManager")
 DESKTOP_UA = (
@@ -33,6 +36,14 @@ def build_chrome_launch_args(
         "--no-first-run",
         "--no-default-browser-check",
         "--disable-dev-shm-usage",
+        # Keep WhatsApp's main page running while its call window is in front; a frozen main page
+        # leaves the call window blank.
+        "--disable-renderer-backgrounding",
+        "--disable-background-timer-throttling",
+        "--disable-backgrounding-occluded-windows",
+        "--disable-features=IntensiveWakeUpThrottling,CalculateNativeWinOcclusion",
+        "--use-fake-ui-for-media-stream",
+        "--autoplay-policy=no-user-gesture-required",
         "https://www.google.com",
     ]
 
@@ -121,6 +132,83 @@ def translate_touch_to_cdp(event: dict[str, Any]) -> list[dict[str, Any]]:
     return []
 
 
+WHATSAPP_ORIGIN = "https://web.whatsapp.com"
+WHATSAPP_PERMISSIONS = ["notifications", "audioCapture", "videoCapture"]
+NOTIFY_BINDING = "ipadHubNotify"
+NOTIFY_HOOK_JS = (
+    "(function(){if(window.__ipadHubHook||!window.Notification){return;}window.__ipadHubHook=1;"
+    "var N=window.Notification;"
+    "function H(t,o){try{window.ipadHubNotify(JSON.stringify({title:String(t),"
+    "body:o&&o.body?String(o.body):''}));}catch(e){}return new N(t,o);}"
+    "H.prototype=N.prototype;"
+    "H.requestPermission=function(cb){if(cb){cb('granted');}return Promise.resolve('granted');};"
+    "Object.defineProperty(H,'permission',{get:function(){return 'granted';}});"
+    "window.Notification=H;})();"
+)
+CALL_WORDS = ("call", "calling", "ringing")
+
+
+class FrameGate:
+    """Keep at most one frame in flight to the iPad and only the newest one waiting, so delay never piles up."""
+
+    def __init__(self, stall_timeout: float = 1.0) -> None:
+        self.stall_timeout = stall_timeout
+        self.pending: bytes | None = None
+        self.sent_at: float | None = None
+
+    def offer(self, frame: bytes, now: float) -> bytes | None:
+        if self.sent_at is None or now - self.sent_at > self.stall_timeout:
+            self.sent_at = now
+            self.pending = None
+            return frame
+        self.pending = frame
+        return None
+
+    def ack(self, now: float) -> bytes | None:
+        frame, self.pending = self.pending, None
+        self.sent_at = now if frame is not None else None
+        return frame
+
+
+class WindowPicker:
+    """Pick which Chrome window the iPad sees: the newest window opened since connecting (a WhatsApp call
+    window), else the main page. Windows left over from before are ignored, and the iPad can pin the main page."""
+
+    def __init__(self, main_id: str, existing_ids: list[str]) -> None:
+        self.main_id = main_id
+        self.ignored = set(existing_ids) - {main_id}
+        self.seen: list[str] = []
+        self.prefer_main = False
+
+    def choose(self, pages: list[dict[str, Any]]) -> dict[str, Any] | None:
+        by_id = {p.get("id"): p for p in pages}
+        for pid in by_id:
+            if pid not in self.seen and pid != self.main_id and pid not in self.ignored:
+                self.seen.append(pid)
+        popups = [pid for pid in self.seen if pid in by_id]
+        if popups and not self.prefer_main:
+            return by_id[popups[-1]]
+        return by_id.get(self.main_id)
+
+    def has_popup(self, pages: list[dict[str, Any]]) -> bool:
+        ids = {p.get("id") for p in pages}
+        return any(pid in ids for pid in self.seen)
+
+
+def notification_event(params: dict[str, Any]) -> dict[str, Any] | None:
+    """Turn a hooked WhatsApp notification into a banner event for the iPad."""
+    if params.get("name") != NOTIFY_BINDING:
+        return None
+    try:
+        data = json.loads(params.get("payload", ""))
+    except ValueError:
+        return None
+    title = str(data.get("title", ""))
+    body = str(data.get("body", ""))
+    text = f"{title} {body}".lower()
+    return {"type": "notify", "title": title, "body": body, "call": any(w in text for w in CALL_WORDS)}
+
+
 class ChromeSessionManager:
     """Lifecycle manager for the shared Chrome headless process."""
 
@@ -136,6 +224,7 @@ class ChromeSessionManager:
         async with self._lock:
             if self._proc is None or self._proc.returncode is not None:
                 self.user_data_dir.mkdir(parents=True, exist_ok=True)
+                prefer_virtual_camera(self.user_data_dir)
                 args = build_chrome_launch_args(
                     self.chrome_binary, self.cdp_port, self.user_data_dir
                 )
@@ -143,6 +232,7 @@ class ChromeSessionManager:
                     *args,
                     stdout=asyncio.subprocess.DEVNULL,
                     stderr=asyncio.subprocess.DEVNULL,
+                    env=chrome_media_env(),
                 )
 
             base = f"http://127.0.0.1:{self.cdp_port}"
@@ -158,6 +248,35 @@ class ChromeSessionManager:
                         await asyncio.sleep(0.15)
             raise RuntimeError("Timed out waiting for Chrome DevTools target")
 
+    async def grant_whatsapp_permissions(self) -> None:
+        """Real notification permission, so WhatsApp stops asking and sends call/message notifications."""
+        base = f"http://127.0.0.1:{self.cdp_port}"
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.get(f"{base}/json/version", timeout=2.0) as resp:
+                    browser_ws = (await resp.json())["webSocketDebuggerUrl"]
+                async with session.ws_connect(browser_ws) as bws:
+                    await bws.send_json(
+                        {
+                            "id": 1,
+                            "method": "Browser.grantPermissions",
+                            "params": {"origin": WHATSAPP_ORIGIN, "permissions": WHATSAPP_PERMISSIONS},
+                        }
+                    )
+                    await bws.receive(timeout=2.0)
+        except Exception:
+            pass
+
+    async def list_pages(self) -> list[dict[str, Any]]:
+        """Page targets with a debugger URL, newest first as Chrome reports them."""
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.get(f"http://127.0.0.1:{self.cdp_port}/json/list", timeout=2.0) as resp:
+                    targets = await resp.json()
+        except Exception:
+            return []
+        return [t for t in targets if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
+
     async def stop(self) -> None:
         if self._proc and self._proc.returncode is None:
             self._proc.terminate()
@@ -168,7 +287,20 @@ class ChromeSessionManager:
         self._proc = None
 
 
-def _chrome_shell_html(initial_url: str, title: str) -> str:
+def _chrome_shell_html(initial_url: str, title: str, with_media: bool = False) -> str:
+    media_controls = (
+        "<button class='ipad-btn' id='mediaBtn' type='button'>Start iPad audio</button> "
+        "<button class='ipad-btn ipad-btn-secondary' id='micBtn' type='button'>Mute</button> "
+        "<button class='ipad-btn ipad-btn-secondary' id='camBtn' type='button'>Camera off</button> "
+        "<button class='ipad-btn ipad-btn-secondary' id='flipBtn' type='button'>Camera: Front</button> "
+        "<button class='ipad-btn ipad-btn-secondary' id='sizeBtn' type='button'>Size: Small</button> "
+        "<button class='ipad-btn ipad-btn-secondary' id='volDownBtn' type='button'>Vol &minus;</button> "
+        "<span id='volLabel' style='font-size:13px'></span> "
+        "<button class='ipad-btn ipad-btn-secondary' id='volUpBtn' type='button'>Vol +</button> "
+        "<span id='mediaStatus' style='font-size:13px'></span>"
+        "<audio id='callAudio' autoplay playsinline></audio>"
+    ) if with_media else ""
+    media_script = "<script src='/static/camera.js'></script><script src='/static/media.js'></script>" if with_media else ""
     return (
         "<!doctype html><html><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no'>"
@@ -181,15 +313,18 @@ def _chrome_shell_html(initial_url: str, title: str) -> str:
         "<input id='urlInput' class='ipad-input' style='flex:1;margin:0 8px' placeholder='Enter URL or search...'>"
         "<button class='ipad-btn' id='goBtn' type='button'>Go</button> "
         "<button class='ipad-btn ipad-btn-secondary' id='waBtn' type='button'>WhatsApp</button> "
-        "<button class='ipad-btn ipad-btn-secondary' id='kbdBtn' type='button'>Keyboard</button>"
+        "<button class='ipad-btn ipad-btn-secondary' id='kbdBtn' type='button'>Keyboard</button> "
+        "<button class='ipad-btn' id='winBtn' type='button' style='display:none'>Show call</button>"
         "</div>"
-        "<div class='ipad-stage'>"
+        + (f"<div class='ipad-topbar'>{media_controls}</div>" if with_media else "")
+        + "<div class='ipad-stage'>"
         "<canvas id='chromeCanvas' class='ipad-canvas' width='1024' height='768'></canvas>"
         "<input id='kbdProxy' autocomplete='off' autocapitalize='off' "
         "style='position:fixed;left:-9999px;top:0;opacity:0'>"
         "</div>"
         f"<script>window.IPAD_CHROME_INITIAL = {initial_url!r};</script>"
         "<script src='/static/chrome.js'></script>"
+        f"{media_script}"
         "</body></html>"
     )
 
@@ -214,7 +349,7 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
 
     async def handle_whatsapp(_request: web.Request) -> web.Response:
         return web.Response(
-            text=_chrome_shell_html("https://web.whatsapp.com", "WhatsApp Web"),
+            text=_chrome_shell_html("https://web.whatsapp.com", "WhatsApp Web", with_media=True),
             content_type="text/html",
         )
 
@@ -223,12 +358,22 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
         await ws.prepare(request)
 
         try:
-            cdp_ws_url = await mgr.ensure_started()
+            main_ws_url = await mgr.ensure_started()
         except Exception as exc:
             await ws.send_json({"type": "error", "message": str(exc)})
             await ws.close()
             return ws
 
+        await mgr.grant_whatsapp_permissions()
+        main_id = main_ws_url.rsplit("/", 1)[-1]
+        picker = WindowPicker(main_id, [p["id"] for p in await mgr.list_pages()])
+        initial = request.query.get("initial", "")
+        current: dict[str, Any] = {"cdp": None}
+        gate = FrameGate()
+
+        async def send_frame(frame: bytes | None) -> None:
+            if frame is not None and not ws.closed:
+                await ws.send_bytes(frame)
         msg_id = 0
 
         def next_id() -> int:
@@ -236,82 +381,120 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
             msg_id += 1
             return msg_id
 
-        async with aiohttp.ClientSession() as session:
-            async with session.ws_connect(cdp_ws_url, max_msg_size=16 * 1024 * 1024) as cdp_ws:
-                await cdp_ws.send_json({"id": next_id(), "method": "Page.enable"})
-                await cdp_ws.send_json(
-                    {
-                        "id": next_id(),
-                        "method": "Emulation.setDeviceMetricsOverride",
-                        "params": {
-                            "width": 1024,
-                            "height": 768,
-                            "deviceScaleFactor": 1,
-                            "mobile": False,
-                        },
-                    }
-                )
-                initial = request.query.get("initial", "")
-                if initial:
-                    await cdp_ws.send_json(
-                        {"id": next_id(), "method": "Page.navigate", "params": {"url": initial}}
+        async def send_cmd(cdp_ws: aiohttp.ClientWebSocketResponse, method: str, params: dict | None = None) -> None:
+            await cdp_ws.send_json({"id": next_id(), "method": method, "params": params or {}})
+
+        async def ipad_to_cdp() -> None:
+            async for imsg in ws:
+                if imsg.type != WSMsgType.TEXT:
+                    continue
+                cdp_ws = current["cdp"]
+                if cdp_ws is None or cdp_ws.closed:
+                    continue
+                ev = json.loads(imsg.data)
+                if ev.get("action") == "switchWindow":
+                    picker.prefer_main = not picker.prefer_main
+                    continue
+                if ev.get("action") == "frameAck":
+                    await send_frame(gate.ack(time.monotonic()))
+                    continue
+                if ev.get("action") == "back":
+                    await send_cmd(cdp_ws, "Runtime.evaluate", {"expression": "history.back()"})
+                    continue
+                for cmd in translate_touch_to_cdp(ev):
+                    cmd["id"] = next_id()
+                    await cdp_ws.send_json(cmd)
+
+        async def cdp_to_ipad(cdp_ws: aiohttp.ClientWebSocketResponse) -> None:
+            async for cmsg in cdp_ws:
+                if cmsg.type != WSMsgType.TEXT:
+                    continue
+                payload = json.loads(cmsg.data)
+                method = payload.get("method")
+                if method == "Page.screencastFrame":
+                    params = payload["params"]
+                    await send_cmd(cdp_ws, "Page.screencastFrameAck", {"sessionId": params["sessionId"]})
+                    await send_frame(gate.offer(base64.b64decode(params["data"]), time.monotonic()))
+                elif method == "Page.frameNavigated":
+                    frame = payload.get("params", {}).get("frame", {})
+                    if not frame.get("parentId") and not ws.closed:
+                        await ws.send_json({"type": "url", "url": frame.get("url", "")})
+                elif method == "Runtime.bindingCalled" and not ws.closed:
+                    event = notification_event(payload.get("params", {}))
+                    if event:
+                        await ws.send_json(event)
+
+        async def wait_for_switch(target_id: str) -> None:
+            if target_id == main_id:
+                await poll_for_switch(target_id)
+                return
+            # While a call window is shown, keep WhatsApp's main page awake: it drives the call window.
+            async with aiohttp.ClientSession() as keep_session:
+                async with keep_session.ws_connect(main_ws_url, max_msg_size=16 * 1024 * 1024) as main_cdp:
+                    await send_cmd(main_cdp, "Emulation.setFocusEmulationEnabled", {"enabled": True})
+                    poll = asyncio.create_task(poll_for_switch(target_id))
+                    try:
+                        while not poll.done():
+                            await send_cmd(main_cdp, "Page.setWebLifecycleState", {"state": "active"})
+                            await asyncio.wait({poll}, timeout=2.0)
+                    finally:
+                        poll.cancel()
+
+        async def poll_for_switch(target_id: str) -> None:
+            while True:
+                await asyncio.sleep(0.5)
+                target = picker.choose(await mgr.list_pages())
+                if target is None or target["id"] != target_id:
+                    return
+
+        reader = asyncio.create_task(ipad_to_cdp())
+        try:
+            async with aiohttp.ClientSession() as session:
+                while not reader.done():
+                    pages = await mgr.list_pages()
+                    target = picker.choose(pages)
+                    if target is None:
+                        break
+                    is_popup = target["id"] != main_id
+                    await ws.send_json(
+                        {
+                            "type": "window",
+                            "popup": is_popup,
+                            "hasPopup": picker.has_popup(pages),
+                            "title": target.get("title", ""),
+                        }
                     )
-                await cdp_ws.send_json(
-                    {
-                        "id": next_id(),
-                        "method": "Page.startScreencast",
-                        "params": {
-                            "format": "jpeg",
-                            "quality": 74,
-                            "maxWidth": 1024,
-                            "maxHeight": 768,
-                            "everyNthFrame": 1,
-                        },
-                    }
-                )
-
-                async def cdp_to_ipad() -> None:
-                    async for cmsg in cdp_ws:
-                        if cmsg.type != WSMsgType.TEXT:
-                            continue
-                        payload = json.loads(cmsg.data)
-                        method = payload.get("method")
-                        if method == "Page.screencastFrame":
-                            params = payload["params"]
-                            await cdp_ws.send_json(
-                                {
-                                    "id": next_id(),
-                                    "method": "Page.screencastFrameAck",
-                                    "params": {"sessionId": params["sessionId"]},
-                                }
-                            )
-                            if not ws.closed:
-                                await ws.send_json({"type": "frame", "data": params["data"]})
-                        elif method == "Page.frameNavigated":
-                            frame = payload.get("params", {}).get("frame", {})
-                            if not frame.get("parentId") and not ws.closed:
-                                await ws.send_json({"type": "url", "url": frame.get("url", "")})
-
-                relay_task = asyncio.create_task(cdp_to_ipad())
-                try:
-                    async for imsg in ws:
-                        if imsg.type != WSMsgType.TEXT:
-                            continue
-                        ev = json.loads(imsg.data)
-                        if ev.get("action") == "back":
-                            await cdp_ws.send_json(
-                                {
-                                    "id": next_id(),
-                                    "method": "Runtime.evaluate",
-                                    "params": {"expression": "history.back()"},
-                                }
-                            )
-                            continue
-                        for cmd in translate_touch_to_cdp(ev):
-                            cmd["id"] = next_id()
-                            await cdp_ws.send_json(cmd)
-                finally:
-                    relay_task.cancel()
+                    async with session.ws_connect(
+                        target["webSocketDebuggerUrl"], max_msg_size=16 * 1024 * 1024
+                    ) as cdp_ws:
+                        await send_cmd(cdp_ws, "Page.enable")
+                        await send_cmd(
+                            cdp_ws,
+                            "Emulation.setDeviceMetricsOverride",
+                            {"width": 1024, "height": 768, "deviceScaleFactor": 1, "mobile": False},
+                        )
+                        if not is_popup:
+                            await send_cmd(cdp_ws, "Runtime.enable")
+                            await send_cmd(cdp_ws, "Runtime.addBinding", {"name": NOTIFY_BINDING})
+                            await send_cmd(cdp_ws, "Page.addScriptToEvaluateOnNewDocument", {"source": NOTIFY_HOOK_JS})
+                            await send_cmd(cdp_ws, "Runtime.evaluate", {"expression": NOTIFY_HOOK_JS})
+                            if initial:
+                                await send_cmd(cdp_ws, "Page.navigate", {"url": initial})
+                                initial = ""
+                        await send_cmd(
+                            cdp_ws,
+                            "Page.startScreencast",
+                            {"format": "jpeg", "quality": 62, "maxWidth": 1024, "maxHeight": 768, "everyNthFrame": 1},
+                        )
+                        current["cdp"] = cdp_ws
+                        relay = asyncio.create_task(cdp_to_ipad(cdp_ws))
+                        watcher = asyncio.create_task(wait_for_switch(target["id"]))
+                        await asyncio.wait({reader, relay, watcher}, return_when=asyncio.FIRST_COMPLETED)
+                        current["cdp"] = None
+                        relay.cancel()
+                        watcher.cancel()
+        finally:
+            reader.cancel()
 
         return ws
 

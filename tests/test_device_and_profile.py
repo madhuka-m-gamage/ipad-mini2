@@ -28,7 +28,7 @@ def test_ensure_tls_bundle_embeds_dynamic_san_ips(tmp_path: Path):
     assert "IP Address:127.0.0.1" in out
 
 
-def test_build_mobileconfig_contains_root_ca_and_five_fullscreen_webclips(tmp_path: Path):
+def test_build_mobileconfig_contains_root_ca_and_five_webclips(tmp_path: Path):
     bundle = ensure_tls_bundle(tmp_path / "certs", ["10.144.208.93"])
     der = subprocess.check_output(
         ["openssl", "x509", "-in", str(bundle.ca_cert), "-outform", "DER"]
@@ -47,8 +47,11 @@ def test_build_mobileconfig_contains_root_ca_and_five_fullscreen_webclips(tmp_pa
         "https://10.144.208.93:8443/youtube",
         "https://10.144.208.93:8443/desktop",
     }
-    assert all(
-        p["FullScreen"] is True
+    fullscreen = {
+        p["URL"].rsplit("/", 1)[1]: p["FullScreen"]
         for p in payloads
         if p["PayloadType"] == "com.apple.webClip.managed"
-    )
+    }
+    assert fullscreen == {
+        "chrome": True, "youtube": True, "desktop": True, "whatsapp": False, "call": False,
+    }

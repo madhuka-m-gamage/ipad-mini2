@@ -37,3 +37,48 @@ async def test_chrome_and_whatsapp_routes_render_shell(aiohttp_client, tmp_path:
     wa_resp = await client.get("/whatsapp")
     assert wa_resp.status == 200
     assert "web.whatsapp.com" in await wa_resp.text()
+
+
+def test_window_picker_follows_new_windows_ignores_old_and_can_pin_main():
+    from ipad_hub.chrome_bridge import WindowPicker
+
+    main = {"id": "M"}
+    stale = {"id": "S"}
+    call1 = {"id": "C1"}
+    call2 = {"id": "C2"}
+    picker = WindowPicker("M", ["M", "S"])
+    assert picker.choose([stale, main]) is main
+    assert picker.choose([call1, stale, main]) is call1
+    assert picker.choose([main, call1, call2, stale]) is call2
+    assert picker.choose([call1, main]) is call1
+    picker.prefer_main = True
+    assert picker.choose([call1, main]) is main
+    assert picker.has_popup([call1, main]) is True
+    assert WindowPicker("M", ["M"]).choose([]) is None
+
+
+def test_notification_event_flags_calls():
+    import json
+
+    from ipad_hub.chrome_bridge import NOTIFY_BINDING, notification_event
+
+    call = notification_event(
+        {"name": NOTIFY_BINDING, "payload": json.dumps({"title": "Amma", "body": "Incoming video call"})}
+    )
+    assert call == {"type": "notify", "title": "Amma", "body": "Incoming video call", "call": True}
+    msg = notification_event({"name": NOTIFY_BINDING, "payload": json.dumps({"title": "Amma", "body": "Hi"})})
+    assert msg["call"] is False
+    assert notification_event({"name": "other", "payload": "{}"}) is None
+
+
+def test_frame_gate_keeps_one_in_flight_and_only_newest_pending():
+    from ipad_hub.chrome_bridge import FrameGate
+
+    gate = FrameGate(stall_timeout=1.0)
+    assert gate.offer(b"f1", now=0.0) == b"f1"
+    assert gate.offer(b"f2", now=0.1) is None
+    assert gate.offer(b"f3", now=0.2) is None
+    assert gate.ack(now=0.3) == b"f3"
+    assert gate.ack(now=0.4) is None
+    assert gate.offer(b"f4", now=0.5) == b"f4"
+    assert gate.offer(b"f5", now=2.0) == b"f5"

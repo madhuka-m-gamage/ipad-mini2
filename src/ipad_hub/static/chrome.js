@@ -8,6 +8,7 @@
   var waBtn = document.getElementById("waBtn");
   var kbdBtn = document.getElementById("kbdBtn");
   var kbdProxy = document.getElementById("kbdProxy");
+  var winBtn = document.getElementById("winBtn");
 
   var proto = window.location.protocol === "https:" ? "wss:" : "ws:";
   var q = window.IPAD_CHROME_INITIAL
@@ -15,19 +16,60 @@
     : "";
   var ws = new WebSocket(proto + "//" + window.location.host + "/ws/chrome" + q);
 
+  ws.binaryType = "blob";
+  var URLApi = window.URL || window.webkitURL;
   var img = new Image();
+  var frameUrl = null;
+
+  var nextBlob = null;
+
+  function decode(blob) {
+    frameUrl = URLApi.createObjectURL(blob);
+    img.src = frameUrl;
+  }
+  function frameDone() {
+    if (frameUrl) { URLApi.revokeObjectURL(frameUrl); frameUrl = null; }
+    if (nextBlob) { var b = nextBlob; nextBlob = null; decode(b); }
+  }
   img.onload = function () {
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    frameDone();
   };
+  img.onerror = frameDone;
 
   ws.onmessage = function (ev) {
+    if (typeof ev.data !== "string") {
+      // Ack on arrival so the next frame travels while this one decodes; only the newest waits.
+      sendEvent({ action: "frameAck" });
+      if (frameUrl) { nextBlob = ev.data; } else { decode(ev.data); }
+      return;
+    }
     var msg = JSON.parse(ev.data);
-    if (msg.type === "frame") {
-      img.src = "data:image/jpeg;base64," + msg.data;
-    } else if (msg.type === "url" && document.activeElement !== urlInput) {
+    if (msg.type === "url" && document.activeElement !== urlInput) {
       urlInput.value = msg.url;
+    } else if (msg.type === "notify") {
+      showBanner(msg.title + (msg.body ? ": " + msg.body : ""), msg.call);
+    } else if (msg.type === "window") {
+      if (msg.popup) { showBanner("Showing the call window", true); }
+      winBtn.style.display = msg.hasPopup ? "inline-block" : "none";
+      winBtn.textContent = msg.popup ? "Show chats" : "Show call";
     }
   };
+
+  var banner = document.createElement("div");
+  banner.style.cssText = "position:fixed;left:50%;top:60px;width:640px;margin-left:-320px;padding:16px 20px;" +
+    "border-radius:12px;font-size:20px;font-weight:700;text-align:center;display:none;z-index:50";
+  document.body.appendChild(banner);
+  var bannerTimer = null;
+
+  function showBanner(text, isCall) {
+    banner.textContent = text;
+    banner.style.background = isCall ? "#1f9d55" : "#2c3b53";
+    banner.style.display = "block";
+    if (bannerTimer) { clearTimeout(bannerTimer); }
+    bannerTimer = setTimeout(function () { banner.style.display = "none"; }, isCall ? 15000 : 6000);
+  }
+  banner.onclick = function () { banner.style.display = "none"; };
 
   function sendEvent(obj) {
     if (ws && ws.readyState === 1) {
@@ -67,10 +109,25 @@
     ev.preventDefault();
   }, false);
 
+  var ripple = document.createElement("div");
+  ripple.style.cssText = "position:fixed;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:22px;" +
+    "background:rgba(38,99,235,0.45);pointer-events:none;display:none;z-index:40";
+  document.body.appendChild(ripple);
+  var rippleTimer = null;
+
+  function showRipple(x, y) {
+    ripple.style.left = x + "px";
+    ripple.style.top = y + "px";
+    ripple.style.display = "block";
+    if (rippleTimer) { clearTimeout(rippleTimer); }
+    rippleTimer = setTimeout(function () { ripple.style.display = "none"; }, 250);
+  }
+
   canvas.addEventListener("touchend", function (ev) {
     if (!moved && touchStart) {
       var pt = toCanvasCoords(touchStart.x, touchStart.y);
       sendEvent({ action: "tap", x: pt.x, y: pt.y });
+      showRipple(touchStart.x, touchStart.y);
     }
     touchStart = null;
     ev.preventDefault();
@@ -97,6 +154,8 @@
   };
   backBtn.onclick = function () { sendEvent({ action: "back" }); };
   waBtn.onclick = function () { sendEvent({ action: "navigate", url: "https://web.whatsapp.com" }); };
+
+  winBtn.onclick = function () { sendEvent({ action: "switchWindow" }); };
 
   kbdBtn.onclick = function () {
     kbdProxy.value = "";

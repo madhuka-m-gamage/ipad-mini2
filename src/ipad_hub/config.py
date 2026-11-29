@@ -30,6 +30,11 @@ class HubConfig:
     cdp_port: int = 9222
     data_dir: Path = field(default_factory=lambda: Path("data"))
     chrome_binary: str = "/usr/bin/google-chrome"
+    public_port: int = 8090
+    public_url: str = ""
+    turn_url: str = ""
+    turn_user: str = ""
+    turn_pass: str = ""
 
     @property
     def base_https_url(self) -> str:
