@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
+import time
 from pathlib import Path
 from typing import Any
 import aiohttp
@@ -124,6 +126,8 @@ def translate_touch_to_cdp(event: dict[str, Any]) -> list[dict[str, Any]]:
     return []
 
 
+WHATSAPP_ORIGIN = "https://web.whatsapp.com"
+WHATSAPP_PERMISSIONS = ["notifications", "audioCapture", "videoCapture"]
 NOTIFY_BINDING = "ipadHubNotify"
 NOTIFY_HOOK_JS = (
     "(function(){if(window.__ipadHubHook||!window.Notification){return;}window.__ipadHubHook=1;"
@@ -136,6 +140,28 @@ NOTIFY_HOOK_JS = (
     "window.Notification=H;})();"
 )
 CALL_WORDS = ("call", "calling", "ringing")
+
+
+class FrameGate:
+    """Keep at most one frame in flight to the iPad and only the newest one waiting, so delay never piles up."""
+
+    def __init__(self, stall_timeout: float = 1.0) -> None:
+        self.stall_timeout = stall_timeout
+        self.pending: bytes | None = None
+        self.sent_at: float | None = None
+
+    def offer(self, frame: bytes, now: float) -> bytes | None:
+        if self.sent_at is None or now - self.sent_at > self.stall_timeout:
+            self.sent_at = now
+            self.pending = None
+            return frame
+        self.pending = frame
+        return None
+
+    def ack(self, now: float) -> bytes | None:
+        frame, self.pending = self.pending, None
+        self.sent_at = now if frame is not None else None
+        return frame
 
 
 def choose_target(pages: list[dict[str, Any]], main_id: str) -> dict[str, Any] | None:
@@ -198,6 +224,25 @@ class ChromeSessionManager:
                     except Exception:
                         await asyncio.sleep(0.15)
             raise RuntimeError("Timed out waiting for Chrome DevTools target")
+
+    async def grant_whatsapp_permissions(self) -> None:
+        """Real notification permission, so WhatsApp stops asking and sends call/message notifications."""
+        base = f"http://127.0.0.1:{self.cdp_port}"
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.get(f"{base}/json/version", timeout=2.0) as resp:
+                    browser_ws = (await resp.json())["webSocketDebuggerUrl"]
+                async with session.ws_connect(browser_ws) as bws:
+                    await bws.send_json(
+                        {
+                            "id": 1,
+                            "method": "Browser.grantPermissions",
+                            "params": {"origin": WHATSAPP_ORIGIN, "permissions": WHATSAPP_PERMISSIONS},
+                        }
+                    )
+                    await bws.receive(timeout=2.0)
+        except Exception:
+            pass
 
     async def list_pages(self) -> list[dict[str, Any]]:
         """Page targets with a debugger URL, newest first as Chrome reports them."""
@@ -291,9 +336,15 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
             await ws.close()
             return ws
 
+        await mgr.grant_whatsapp_permissions()
         main_id = main_ws_url.rsplit("/", 1)[-1]
         initial = request.query.get("initial", "")
         current: dict[str, Any] = {"cdp": None}
+        gate = FrameGate()
+
+        async def send_frame(frame: bytes | None) -> None:
+            if frame is not None and not ws.closed:
+                await ws.send_bytes(frame)
         msg_id = 0
 
         def next_id() -> int:
@@ -312,6 +363,9 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
                 if cdp_ws is None or cdp_ws.closed:
                     continue
                 ev = json.loads(imsg.data)
+                if ev.get("action") == "frameAck":
+                    await send_frame(gate.ack(time.monotonic()))
+                    continue
                 if ev.get("action") == "back":
                     await send_cmd(cdp_ws, "Runtime.evaluate", {"expression": "history.back()"})
                     continue
@@ -328,8 +382,7 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
                 if method == "Page.screencastFrame":
                     params = payload["params"]
                     await send_cmd(cdp_ws, "Page.screencastFrameAck", {"sessionId": params["sessionId"]})
-                    if not ws.closed:
-                        await ws.send_json({"type": "frame", "data": params["data"]})
+                    await send_frame(gate.offer(base64.b64decode(params["data"]), time.monotonic()))
                 elif method == "Page.frameNavigated":
                     frame = payload.get("params", {}).get("frame", {})
                     if not frame.get("parentId") and not ws.closed:
@@ -375,7 +428,7 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
                         await send_cmd(
                             cdp_ws,
                             "Page.startScreencast",
-                            {"format": "jpeg", "quality": 74, "maxWidth": 1024, "maxHeight": 768, "everyNthFrame": 1},
+                            {"format": "jpeg", "quality": 62, "maxWidth": 1024, "maxHeight": 768, "everyNthFrame": 1},
                         )
                         current["cdp"] = cdp_ws
                         relay = asyncio.create_task(cdp_to_ipad(cdp_ws))

@@ -15,16 +15,29 @@
     : "";
   var ws = new WebSocket(proto + "//" + window.location.host + "/ws/chrome" + q);
 
+  ws.binaryType = "blob";
+  var URLApi = window.URL || window.webkitURL;
   var img = new Image();
+  var frameUrl = null;
+
+  function frameDone() {
+    if (frameUrl) { URLApi.revokeObjectURL(frameUrl); frameUrl = null; }
+    sendEvent({ action: "frameAck" });
+  }
   img.onload = function () {
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    frameDone();
   };
+  img.onerror = frameDone;
 
   ws.onmessage = function (ev) {
+    if (typeof ev.data !== "string") {
+      frameUrl = URLApi.createObjectURL(ev.data);
+      img.src = frameUrl;
+      return;
+    }
     var msg = JSON.parse(ev.data);
-    if (msg.type === "frame") {
-      img.src = "data:image/jpeg;base64," + msg.data;
-    } else if (msg.type === "url" && document.activeElement !== urlInput) {
+    if (msg.type === "url" && document.activeElement !== urlInput) {
       urlInput.value = msg.url;
     } else if (msg.type === "notify") {
       showBanner(msg.title + (msg.body ? ": " + msg.body : ""), msg.call);
