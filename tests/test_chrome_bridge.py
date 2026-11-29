@@ -321,3 +321,18 @@ async def test_reopening_the_chats_tab_does_not_reload_whatsapp(aiohttp_client, 
     await ws.close()
     methods = [method for _, method, _ in calls]
     assert "Page.startScreencast" in methods and "Page.navigate" not in methods
+
+
+async def test_whatsapp_call_page_renders_call_mode_with_media(aiohttp_client, tmp_path: Path):
+    client = await aiohttp_client(create_https_hub_app(HubConfig(host_ip="127.0.0.1", data_dir=tmp_path)))
+    resp = await client.get("/whatsapp/call")
+    assert resp.status == 200
+    html = await resp.text()
+    for part in ("IPAD_CHROME_WINDOW = 'call'", "id='mediaBtn'", "id='chatsBtn'", "id='restartBtn'",
+                 "/static/chrome.js", "/static/media.js"):
+        assert part in html
+    assert "id='urlInput'" not in html and "id='kbdProxy'" in html
+    chats = await (await client.get("/whatsapp")).text()
+    assert "id='winBtn'" in chats and "Open call" in chats
+    assert "chatsBtn" not in chats and "IPAD_CHROME_WINDOW = 'main'" in chats
+    assert "New window" in await (await client.get("/chrome")).text()

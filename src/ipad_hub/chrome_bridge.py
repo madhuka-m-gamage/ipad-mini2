@@ -398,7 +398,7 @@ class ChromeSessionManager:
         self._proc = None
 
 
-def _chrome_shell_html(initial_url: str, title: str, with_media: bool = False) -> str:
+def _chrome_shell_html(initial_url: str, title: str, with_media: bool = False, window_mode: str = "main") -> str:
     media_controls = (
         "<div class='ipad-topbar'>"
         "<button class='ipad-btn ipad-btn-success' id='mediaBtn' type='button'>Start iPad audio</button>"
@@ -420,13 +420,18 @@ def _chrome_shell_html(initial_url: str, title: str, with_media: bool = False) -
     ) if with_media else ""
     media_audio = "<audio id='callAudio' autoplay playsinline></audio>" if with_media else ""
     media_script = "<script src='/static/camera.js'></script><script src='/static/media.js'></script>" if with_media else ""
-    return (
-        page_head(title, zoomable=False, body_class="ipad-app")
-        + pull_bar(
-            "Browser controls",
+    restart = "<button class='ipad-btn ipad-btn-danger' id='restartBtn' type='button' data-pull-close>Restart</button>"
+    hub = "<a class='ipad-btn ipad-btn-secondary' href='/'>&#8249; Hub</a>"
+    if window_mode == "call":
+        controls = (
+            "<div class='ipad-topbar'>" + hub +
+            "<button class='ipad-btn' id='chatsBtn' type='button'>Back to chats</button>" + restart + "</div>"
+        )
+    else:
+        window_label = "Open call" if with_media else "New window"
+        controls = (
             "<div class='ipad-topbar'>"
-            "<div class='ipad-group'>"
-            "<a class='ipad-btn ipad-btn-secondary' href='/'>&#8249; Hub</a>"
+            "<div class='ipad-group'>" + hub +
             "<button class='ipad-btn ipad-btn-secondary ipad-btn-icon' id='backBtn' type='button' "
             "aria-label='Back'>&larr;</button>"
             "</div>"
@@ -436,18 +441,20 @@ def _chrome_shell_html(initial_url: str, title: str, with_media: bool = False) -
             "<button class='ipad-btn' id='goBtn' type='button' data-pull-close>Go</button>"
             "<button class='ipad-btn ipad-btn-secondary' id='waBtn' type='button' data-pull-close>WhatsApp</button>"
             "<button class='ipad-btn ipad-btn-secondary' id='kbdBtn' type='button' data-pull-close>Keyboard</button>"
-            "<button class='ipad-btn ipad-btn-danger' id='restartBtn' type='button' data-pull-close>Restart</button>"
+            + restart +
             "<button class='ipad-btn ipad-btn-success' id='winBtn' type='button' style='display:none'>"
-            "Show call</button>"
-            "</div></div>",
-            media_controls,
+            f"{window_label}</button>"
+            "</div></div>"
         )
+    return (
+        page_head(title, zoomable=False, body_class="ipad-app")
+        + pull_bar("Browser controls", controls, media_controls)
         + media_audio
         + "<div class='ipad-stage ipad-stage-center' id='chromeStage'>"
         "<canvas id='chromeCanvas' class='ipad-canvas' width='1024' height='768'></canvas>"
         "<input id='kbdProxy' class='ipad-offscreen' autocomplete='off' autocorrect='off' autocapitalize='off'>"
         "</div>"
-        f"<script>window.IPAD_CHROME_INITIAL = {initial_url!r};</script>"
+        f"<script>window.IPAD_CHROME_INITIAL = {initial_url!r}; window.IPAD_CHROME_WINDOW = {window_mode!r};</script>"
         "<script src='/static/chrome.js'></script>"
         f"{media_script}"
         "</body></html>"
@@ -475,6 +482,12 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
     async def handle_whatsapp(_request: web.Request) -> web.Response:
         return web.Response(
             text=_chrome_shell_html("https://web.whatsapp.com", "WhatsApp Web", with_media=True),
+            content_type="text/html",
+        )
+
+    async def handle_whatsapp_call(_request: web.Request) -> web.Response:
+        return web.Response(
+            text=_chrome_shell_html("", "WhatsApp Call", with_media=True, window_mode="call"),
             content_type="text/html",
         )
 
@@ -683,4 +696,5 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
 
     app.router.add_get("/chrome", handle_chrome)
     app.router.add_get("/whatsapp", handle_whatsapp)
+    app.router.add_get("/whatsapp/call", handle_whatsapp_call)
     app.router.add_get("/ws/chrome", handle_ws_chrome)
