@@ -13,8 +13,10 @@ from aiohttp import WSMsgType, web
 
 from ipad_hub.config import HubConfig
 from ipad_hub.media_devices import chrome_media_env, prefer_virtual_camera
+from ipad_hub.pages import page_head
 
 CHROME_MGR_KEY = web.AppKey("chrome_manager", "ChromeSessionManager")
+DEFAULT_VIEWPORT = (1024, 768)
 DESKTOP_UA = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
@@ -46,6 +48,15 @@ def build_chrome_launch_args(
         "--autoplay-policy=no-user-gesture-required",
         "https://www.google.com",
     ]
+
+
+def clamp_viewport(width: Any, height: Any) -> tuple[int, int]:
+    """Keep the iPad's requested page size inside what the remote Chrome renders well."""
+    try:
+        w, h = int(width), int(height)
+    except (TypeError, ValueError):
+        return DEFAULT_VIEWPORT
+    return max(320, min(1366, w)), max(240, min(1366, h))
 
 
 def translate_touch_to_cdp(event: dict[str, Any]) -> list[dict[str, Any]]:
@@ -289,38 +300,46 @@ class ChromeSessionManager:
 
 def _chrome_shell_html(initial_url: str, title: str, with_media: bool = False) -> str:
     media_controls = (
-        "<button class='ipad-btn' id='mediaBtn' type='button'>Start iPad audio</button> "
-        "<button class='ipad-btn ipad-btn-secondary' id='micBtn' type='button'>Mute</button> "
-        "<button class='ipad-btn ipad-btn-secondary' id='camBtn' type='button'>Camera off</button> "
-        "<button class='ipad-btn ipad-btn-secondary' id='flipBtn' type='button'>Camera: Front</button> "
-        "<button class='ipad-btn ipad-btn-secondary' id='sizeBtn' type='button'>Size: Small</button> "
-        "<button class='ipad-btn ipad-btn-secondary' id='volDownBtn' type='button'>Vol &minus;</button> "
-        "<span id='volLabel' style='font-size:13px'></span> "
-        "<button class='ipad-btn ipad-btn-secondary' id='volUpBtn' type='button'>Vol +</button> "
-        "<span id='mediaStatus' style='font-size:13px'></span>"
+        "<div class='ipad-topbar'>"
+        "<button class='ipad-btn ipad-btn-success' id='mediaBtn' type='button'>Start iPad audio</button>"
+        "<div class='ipad-group'>"
+        "<button class='ipad-btn ipad-btn-secondary' id='micBtn' type='button'>Mute</button>"
+        "<button class='ipad-btn ipad-btn-secondary' id='camBtn' type='button'>Camera off</button>"
+        "</div><div class='ipad-group'>"
+        "<button class='ipad-btn ipad-btn-secondary' id='flipBtn' type='button'>Camera: Front</button>"
+        "<button class='ipad-btn ipad-btn-secondary' id='sizeBtn' type='button'>Size: Small</button>"
+        "</div><div class='ipad-group'>"
+        "<button class='ipad-btn ipad-btn-secondary ipad-btn-icon' id='volDownBtn' type='button' "
+        "aria-label='Volume down'>&minus;</button>"
+        "<span id='volLabel' class='ipad-meter'></span>"
+        "<button class='ipad-btn ipad-btn-secondary ipad-btn-icon' id='volUpBtn' type='button' "
+        "aria-label='Volume up'>+</button>"
+        "</div>"
+        "<span id='mediaStatus' class='ipad-status' role='status'></span>"
         "<audio id='callAudio' autoplay playsinline></audio>"
+        "</div>"
     ) if with_media else ""
     media_script = "<script src='/static/camera.js'></script><script src='/static/media.js'></script>" if with_media else ""
     return (
-        "<!doctype html><html><head><meta charset='utf-8'>"
-        "<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no'>"
-        "<meta name='apple-mobile-web-app-capable' content='yes'>"
-        "<link rel='stylesheet' href='/static/hub.css'>"
-        f"<title>{title}</title></head><body>"
-        "<div class='ipad-topbar'>"
-        "<a class='ipad-btn ipad-btn-secondary' href='/'>Hub</a>"
-        "<button class='ipad-btn ipad-btn-secondary' id='backBtn' type='button'>&larr;</button>"
-        "<input id='urlInput' class='ipad-input' style='flex:1;margin:0 8px' placeholder='Enter URL or search...'>"
-        "<button class='ipad-btn' id='goBtn' type='button'>Go</button> "
-        "<button class='ipad-btn ipad-btn-secondary' id='waBtn' type='button'>WhatsApp</button> "
-        "<button class='ipad-btn ipad-btn-secondary' id='kbdBtn' type='button'>Keyboard</button> "
-        "<button class='ipad-btn' id='winBtn' type='button' style='display:none'>Show call</button>"
+        page_head(title, zoomable=False, body_class="ipad-app")
+        + "<div class='ipad-topbar'>"
+        "<div class='ipad-group'>"
+        "<a class='ipad-btn ipad-btn-secondary' href='/'>&#8249; Hub</a>"
+        "<button class='ipad-btn ipad-btn-secondary ipad-btn-icon' id='backBtn' type='button' "
+        "aria-label='Back'>&larr;</button>"
         "</div>"
-        + (f"<div class='ipad-topbar'>{media_controls}</div>" if with_media else "")
-        + "<div class='ipad-stage'>"
+        "<input id='urlInput' class='ipad-input ipad-fill' type='text' autocomplete='off' "
+        "autocorrect='off' autocapitalize='off' spellcheck='false' placeholder='Enter URL or search'>"
+        "<div class='ipad-group'>"
+        "<button class='ipad-btn' id='goBtn' type='button'>Go</button>"
+        "<button class='ipad-btn ipad-btn-secondary' id='waBtn' type='button'>WhatsApp</button>"
+        "<button class='ipad-btn ipad-btn-secondary' id='kbdBtn' type='button'>Keyboard</button>"
+        "<button class='ipad-btn ipad-btn-success' id='winBtn' type='button' style='display:none'>Show call</button>"
+        "</div></div>"
+        + media_controls
+        + "<div class='ipad-stage ipad-stage-center' id='chromeStage'>"
         "<canvas id='chromeCanvas' class='ipad-canvas' width='1024' height='768'></canvas>"
-        "<input id='kbdProxy' autocomplete='off' autocapitalize='off' "
-        "style='position:fixed;left:-9999px;top:0;opacity:0'>"
+        "<input id='kbdProxy' class='ipad-offscreen' autocomplete='off' autocorrect='off' autocapitalize='off'>"
         "</div>"
         f"<script>window.IPAD_CHROME_INITIAL = {initial_url!r};</script>"
         "<script src='/static/chrome.js'></script>"
@@ -369,6 +388,7 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
         picker = WindowPicker(main_id, [p["id"] for p in await mgr.list_pages()])
         initial = request.query.get("initial", "")
         current: dict[str, Any] = {"cdp": None}
+        view = list(DEFAULT_VIEWPORT)
         gate = FrameGate()
 
         async def send_frame(frame: bytes | None) -> None:
@@ -384,14 +404,34 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
         async def send_cmd(cdp_ws: aiohttp.ClientWebSocketResponse, method: str, params: dict | None = None) -> None:
             await cdp_ws.send_json({"id": next_id(), "method": method, "params": params or {}})
 
+        async def apply_view(cdp_ws: aiohttp.ClientWebSocketResponse) -> None:
+            # The remote page takes the iPad stage's size, so it reflows on rotation and draws 1:1.
+            width, height = view
+            await send_cmd(
+                cdp_ws,
+                "Emulation.setDeviceMetricsOverride",
+                {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False},
+            )
+            await send_cmd(
+                cdp_ws,
+                "Page.startScreencast",
+                {"format": "jpeg", "quality": 62, "maxWidth": width, "maxHeight": height, "everyNthFrame": 1},
+            )
+
         async def ipad_to_cdp() -> None:
             async for imsg in ws:
                 if imsg.type != WSMsgType.TEXT:
                     continue
+                ev = json.loads(imsg.data)
                 cdp_ws = current["cdp"]
+                if ev.get("action") == "viewport":
+                    view[:] = clamp_viewport(ev.get("width"), ev.get("height"))
+                    if cdp_ws is not None and not cdp_ws.closed:
+                        await send_cmd(cdp_ws, "Page.stopScreencast")
+                        await apply_view(cdp_ws)
+                    continue
                 if cdp_ws is None or cdp_ws.closed:
                     continue
-                ev = json.loads(imsg.data)
                 if ev.get("action") == "switchWindow":
                     picker.prefer_main = not picker.prefer_main
                     continue
@@ -468,11 +508,6 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
                         target["webSocketDebuggerUrl"], max_msg_size=16 * 1024 * 1024
                     ) as cdp_ws:
                         await send_cmd(cdp_ws, "Page.enable")
-                        await send_cmd(
-                            cdp_ws,
-                            "Emulation.setDeviceMetricsOverride",
-                            {"width": 1024, "height": 768, "deviceScaleFactor": 1, "mobile": False},
-                        )
                         if not is_popup:
                             await send_cmd(cdp_ws, "Runtime.enable")
                             await send_cmd(cdp_ws, "Runtime.addBinding", {"name": NOTIFY_BINDING})
@@ -481,11 +516,7 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
                             if initial:
                                 await send_cmd(cdp_ws, "Page.navigate", {"url": initial})
                                 initial = ""
-                        await send_cmd(
-                            cdp_ws,
-                            "Page.startScreencast",
-                            {"format": "jpeg", "quality": 62, "maxWidth": 1024, "maxHeight": 768, "everyNthFrame": 1},
-                        )
+                        await apply_view(cdp_ws)
                         current["cdp"] = cdp_ws
                         relay = asyncio.create_task(cdp_to_ipad(cdp_ws))
                         watcher = asyncio.create_task(wait_for_switch(target["id"]))

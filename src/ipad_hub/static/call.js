@@ -39,7 +39,7 @@
   function playRemote() {
     var p = remoteVideo.play();
     if (p && p.catch) {
-      p.catch(function () { playBtn.style.display = "block"; });
+      p.catch(function () { playBtn.style.display = ""; });
     }
   }
 
@@ -102,7 +102,7 @@
     ws.onmessage = function (ev) {
       var msg = JSON.parse(ev.data);
       if (msg.type === "joined") {
-        setStatus(msg.peers === 1 ? "Waiting. Send the link below to the other phone" : "Joining call...");
+        setStatus(msg.peers === 1 ? "Waiting. Send the link above to the other phone" : "Joining call...");
       } else if (msg.type === "peer-joined") {
         setStatus("Other person joined, connecting...");
         createPeer(true);
@@ -199,6 +199,7 @@
       var tracks = localStream.getAudioTracks();
       for (var i = 0; i < tracks.length; i++) { tracks[i].enabled = !muted; }
       muteBtn.textContent = muted ? "Unmute" : "Mute";
+      muteBtn.classList.toggle("is-active", muted);
     };
   }
   if (hangupBtn) {

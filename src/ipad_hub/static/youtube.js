@@ -36,11 +36,10 @@
         };
         var img = document.createElement("img");
         img.src = item.thumbnail;
-        img.style.width = "100%";
-        img.style.borderRadius = "8px";
-        img.style.marginBottom = "8px";
+        img.className = "ipad-thumb";
+        img.alt = "";
         var st = document.createElement("strong");
-        st.style.fontSize = "15px";
+        st.style.fontSize = "16px";
         st.textContent = item.title;
         var ch = document.createElement("span");
         ch.textContent = item.channel || "";

@@ -20,6 +20,11 @@
     if (sizeBtn) { sizeBtn.textContent = size === "small" ? "Size: Small" : "Size: Normal"; }
   }
 
+  function setOn(on) {
+    mediaBtn.textContent = on ? "Stop iPad audio" : "Start iPad audio";
+    mediaBtn.className = "ipad-btn " + (on ? "ipad-btn-danger" : "ipad-btn-success");
+  }
+
   function setStatus(txt) {
     if (statusEl) { statusEl.textContent = txt; }
   }
@@ -50,7 +55,7 @@
     window.IpadCamera.stopTracks(stream);
     stream = null;
     post("/api/media/hangup", {}, function () {});
-    mediaBtn.textContent = "Start iPad audio";
+    setOn(false);
     setStatus("Off: calls use the laptop's silent virtual devices");
   }
 
@@ -87,7 +92,7 @@
           });
         });
     }).then(function () {
-      mediaBtn.textContent = "Stop iPad audio";
+      setOn(true);
     }).catch(function (err) {
       setStatus("Camera/mic blocked (" + (err && err.name) + "). Allow them in Settings > Safari");
     });
@@ -127,11 +132,13 @@
     micMuted = !micMuted;
     setTrackEnabled("audio", !micMuted);
     micBtn.textContent = micMuted ? "Unmute" : "Mute";
+    micBtn.classList.toggle("is-active", micMuted);
   };
   camBtn.onclick = function () {
     camOff = !camOff;
     setTrackEnabled("video", !camOff);
     camBtn.textContent = camOff ? "Camera on" : "Camera off";
+    camBtn.classList.toggle("is-active", camOff);
   };
   flipBtn.onclick = function () { reopen(facing === "user" ? "environment" : "user", size); };
   if (sizeBtn) { sizeBtn.onclick = function () { reopen(facing, size === "small" ? "normal" : "small"); }; }

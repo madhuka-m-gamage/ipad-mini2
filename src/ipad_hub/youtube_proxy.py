@@ -10,6 +10,8 @@ from urllib.parse import parse_qs, urlparse
 import aiohttp
 from aiohttp import web
 
+from ipad_hub.pages import page_head
+
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 STREAM_CACHE_KEY = web.AppKey("yt_stream_cache", dict[str, tuple[float, str]])
 
@@ -84,24 +86,20 @@ async def _resolve_direct_mp4_url(cache: dict[str, tuple[float, str]], video_id:
 
 def _youtube_html() -> str:
     return (
-        "<!doctype html><html><head><meta charset='utf-8'>"
-        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-        "<meta name='apple-mobile-web-app-capable' content='yes'>"
-        "<link rel='stylesheet' href='/static/hub.css'>"
-        "<title>YouTube H.264</title></head><body>"
-        "<div class='ipad-topbar'>"
-        "<a class='ipad-btn ipad-btn-secondary' href='/'>Hub</a>"
-        "<input id='ytQuery' class='ipad-input' style='flex:1;margin:0 8px' "
-        "placeholder='Search YouTube or paste video link...'>"
-        "<button class='ipad-btn' id='ytSearchBtn' type='button'>Search / Play</button>"
+        page_head("YouTube H.264")
+        + "<div class='ipad-topbar'>"
+        "<a class='ipad-btn ipad-btn-secondary' href='/'>&#8249; Hub</a>"
+        "<input id='ytQuery' class='ipad-input ipad-fill' type='search' autocomplete='off' "
+        "placeholder='Search YouTube or paste a video link'>"
+        "<button class='ipad-btn' id='ytSearchBtn' type='button'>Search</button>"
         "</div>"
         "<div class='ipad-wrap'>"
         "<div class='ipad-card' id='playerCard' style='display:none'>"
-        "<div id='nowPlayingTitle' style='font-weight:700;margin-bottom:8px'></div>"
-        "<video id='ytVideo' controls playsinline webkit-playsinline "
-        "style='width:100%;max-height:460px;background:#000;border-radius:8px'></video>"
+        "<div id='nowPlayingTitle' style='font-weight:700;margin-bottom:10px'></div>"
+        "<video id='ytVideo' class='ipad-video' controls playsinline webkit-playsinline></video>"
         "</div>"
-        "<div id='ytStatus' style='margin:8px 0;color:#a7b6cc'>Search or paste any YouTube URL above.</div>"
+        "<div id='ytStatus' role='status' style='margin:4px 0 16px;color:#a7b6cc'>"
+        "Search or paste any YouTube link above.</div>"
         "<div id='ytResults' class='ipad-grid'></div>"
         "</div>"
         "<script src='/static/youtube.js'></script>"

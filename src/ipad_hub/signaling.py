@@ -9,11 +9,12 @@ from pathlib import Path
 from aiohttp import WSMsgType, web
 
 from ipad_hub.config import HubConfig
+from ipad_hub.pages import page_head
 
 ROOMS_KEY = web.AppKey("call_rooms", dict[str, list[web.WebSocketResponse]])
 STATIC_DIR = Path(__file__).parent / "static"
 ROOM_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
-PUBLIC_STATIC_FILES = ("call.js", "camera.js", "hub.css")
+PUBLIC_STATIC_FILES = ("call.js", "camera.js", "hub.css", "ui.js")
 
 # One registry for the LAN hub and the public call-only app, so the iPad and the Android phone meet.
 _SHARED_ROOMS: dict[str, list[web.WebSocketResponse]] = {}
@@ -39,41 +40,29 @@ def share_base_url(config: HubConfig, request: web.Request) -> str:
 
 
 def _call_html(room_id: str, share_base: str, can_create: bool) -> str:
-    new_link = (
-        "<a class='ipad-btn ipad-btn-secondary' href='/call'>New link</a> " if can_create else ""
-    )
-    hub_link = "<a class='ipad-btn ipad-btn-secondary' href='/'>Hub</a>" if can_create else "<span></span>"
+    new_link = "<a class='ipad-btn ipad-btn-secondary' href='/call'>New link</a>" if can_create else ""
+    hub_link = "<a class='ipad-btn ipad-btn-secondary' href='/'>&#8249; Hub</a>" if can_create else ""
     return (
-        "<!doctype html><html><head><meta charset='utf-8'>"
-        "<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1'>"
-        "<meta name='apple-mobile-web-app-capable' content='yes'>"
-        "<link rel='stylesheet' href='/static/hub.css'>"
-        "<title>Video Call</title></head><body>"
-        "<div class='ipad-topbar'>"
+        page_head("Video Call", zoomable=False, body_class="ipad-app")
+        + "<div class='ipad-topbar'>"
         f"{hub_link}"
-        "<strong>Video Call</strong>"
-        "<div>"
+        "<span class='ipad-title'>Video Call</span>"
+        "<input id='shareUrlBox' class='ipad-input ipad-fill' readonly aria-label='Call link'>"
+        "<div class='ipad-group'>"
+        "<button class='ipad-btn' id='copyBtn' type='button'>Copy link</button>"
         f"{new_link}"
-        "<button class='ipad-btn ipad-btn-secondary' id='copyBtn' type='button'>Copy Link</button> "
-        "<button class='ipad-btn ipad-btn-secondary' id='flipBtn' type='button'>Camera: Front</button> "
-        "<button class='ipad-btn ipad-btn-secondary' id='muteBtn' type='button'>Mute</button> "
-        "<button class='ipad-btn ipad-btn-danger' id='hangupBtn' type='button'>Reset</button>"
         "</div></div>"
-        "<div class='ipad-stage' style='display:-webkit-flex;display:flex;"
-        "-webkit-align-items:center;align-items:center;-webkit-justify-content:center;justify-content:center'>"
-        "<video id='remoteVideo' autoplay playsinline webkit-playsinline "
-        "style='width:100%;height:100%;object-fit:contain;background:#000'></video>"
-        "<video id='localVideo' autoplay muted playsinline webkit-playsinline "
-        "style='position:absolute;right:14px;bottom:14px;width:210px;height:158px;"
-        "border:2px solid #2663eb;border-radius:10px;background:#111;object-fit:cover'></video>"
-        "<div id='callStatus' style='position:absolute;left:14px;top:14px;"
-        "background:rgba(15,20,29,0.82);padding:8px 12px;border-radius:8px;font-size:14px'>"
-        "Connecting room...</div>"
-        "<button class='ipad-btn' id='playBtn' type='button' "
-        "style='position:absolute;left:50%;top:50%;margin-left:-90px;width:180px;display:none'>"
+        "<div class='ipad-stage ipad-stage-center'>"
+        "<video id='remoteVideo' class='ipad-remote' autoplay playsinline webkit-playsinline></video>"
+        "<video id='localVideo' class='ipad-local' autoplay muted playsinline webkit-playsinline></video>"
+        "<div id='callStatus' class='ipad-pill' role='status'>Connecting room...</div>"
+        "<button class='ipad-btn ipad-btn-big ipad-center' id='playBtn' type='button' style='display:none'>"
         "Tap to hear</button>"
-        "<input id='shareUrlBox' class='ipad-input' readonly "
-        "style='position:absolute;left:14px;bottom:14px;width:360px;font-size:13px'>"
+        "<div class='ipad-callbar'>"
+        "<button class='ipad-btn ipad-btn-secondary ipad-btn-big' id='flipBtn' type='button'>Camera: Front</button>"
+        "<button class='ipad-btn ipad-btn-secondary ipad-btn-big' id='muteBtn' type='button'>Mute</button>"
+        "<button class='ipad-btn ipad-btn-danger ipad-btn-big' id='hangupBtn' type='button'>Reset</button>"
+        "</div>"
         "</div>"
         f"<script>window.IPAD_CALL_ROOM = {room_id!r}; window.IPAD_CALL_SHARE_BASE = {share_base!r};</script>"
         "<script src='/static/camera.js'></script><script src='/static/call.js'></script>"
