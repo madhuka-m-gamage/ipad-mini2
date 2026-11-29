@@ -164,12 +164,29 @@ class FrameGate:
         return frame
 
 
-def choose_target(pages: list[dict[str, Any]], main_id: str) -> dict[str, Any] | None:
-    """Show the newest extra window (a WhatsApp call window) if there is one, else the main page."""
-    popups = [p for p in pages if p.get("id") != main_id]
-    if popups:
-        return popups[0]
-    return next((p for p in pages if p.get("id") == main_id), None)
+class WindowPicker:
+    """Pick which Chrome window the iPad sees: the newest window opened since connecting (a WhatsApp call
+    window), else the main page. Windows left over from before are ignored, and the iPad can pin the main page."""
+
+    def __init__(self, main_id: str, existing_ids: list[str]) -> None:
+        self.main_id = main_id
+        self.ignored = set(existing_ids) - {main_id}
+        self.seen: list[str] = []
+        self.prefer_main = False
+
+    def choose(self, pages: list[dict[str, Any]]) -> dict[str, Any] | None:
+        by_id = {p.get("id"): p for p in pages}
+        for pid in by_id:
+            if pid not in self.seen and pid != self.main_id and pid not in self.ignored:
+                self.seen.append(pid)
+        popups = [pid for pid in self.seen if pid in by_id]
+        if popups and not self.prefer_main:
+            return by_id[popups[-1]]
+        return by_id.get(self.main_id)
+
+    def has_popup(self, pages: list[dict[str, Any]]) -> bool:
+        ids = {p.get("id") for p in pages}
+        return any(pid in ids for pid in self.seen)
 
 
 def notification_event(params: dict[str, Any]) -> dict[str, Any] | None:
@@ -269,7 +286,7 @@ def _chrome_shell_html(initial_url: str, title: str, with_media: bool = False) -
         "<button class='ipad-btn' id='mediaBtn' type='button'>Start iPad audio</button> "
         "<button class='ipad-btn ipad-btn-secondary' id='micBtn' type='button'>Mute</button> "
         "<button class='ipad-btn ipad-btn-secondary' id='camBtn' type='button'>Camera off</button> "
-        "<button class='ipad-btn ipad-btn-secondary' id='flipBtn' type='button'>Flip</button> "
+        "<button class='ipad-btn ipad-btn-secondary' id='flipBtn' type='button'>Camera: Front</button> "
         "<button class='ipad-btn ipad-btn-secondary' id='volDownBtn' type='button'>Vol &minus;</button> "
         "<span id='volLabel' style='font-size:13px'></span> "
         "<button class='ipad-btn ipad-btn-secondary' id='volUpBtn' type='button'>Vol +</button> "
@@ -289,7 +306,8 @@ def _chrome_shell_html(initial_url: str, title: str, with_media: bool = False) -
         "<input id='urlInput' class='ipad-input' style='flex:1;margin:0 8px' placeholder='Enter URL or search...'>"
         "<button class='ipad-btn' id='goBtn' type='button'>Go</button> "
         "<button class='ipad-btn ipad-btn-secondary' id='waBtn' type='button'>WhatsApp</button> "
-        "<button class='ipad-btn ipad-btn-secondary' id='kbdBtn' type='button'>Keyboard</button>"
+        "<button class='ipad-btn ipad-btn-secondary' id='kbdBtn' type='button'>Keyboard</button> "
+        "<button class='ipad-btn' id='winBtn' type='button' style='display:none'>Show call</button>"
         "</div>"
         + (f"<div class='ipad-topbar'>{media_controls}</div>" if with_media else "")
         + "<div class='ipad-stage'>"
@@ -341,6 +359,7 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
 
         await mgr.grant_whatsapp_permissions()
         main_id = main_ws_url.rsplit("/", 1)[-1]
+        picker = WindowPicker(main_id, [p["id"] for p in await mgr.list_pages()])
         initial = request.query.get("initial", "")
         current: dict[str, Any] = {"cdp": None}
         gate = FrameGate()
@@ -366,6 +385,9 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
                 if cdp_ws is None or cdp_ws.closed:
                     continue
                 ev = json.loads(imsg.data)
+                if ev.get("action") == "switchWindow":
+                    picker.prefer_main = not picker.prefer_main
+                    continue
                 if ev.get("action") == "frameAck":
                     await send_frame(gate.ack(time.monotonic()))
                     continue
@@ -397,8 +419,8 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
 
         async def wait_for_switch(target_id: str) -> None:
             while True:
-                await asyncio.sleep(1.0)
-                target = choose_target(await mgr.list_pages(), main_id)
+                await asyncio.sleep(0.5)
+                target = picker.choose(await mgr.list_pages())
                 if target is None or target["id"] != target_id:
                     return
 
@@ -406,11 +428,19 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
         try:
             async with aiohttp.ClientSession() as session:
                 while not reader.done():
-                    target = choose_target(await mgr.list_pages(), main_id)
+                    pages = await mgr.list_pages()
+                    target = picker.choose(pages)
                     if target is None:
                         break
                     is_popup = target["id"] != main_id
-                    await ws.send_json({"type": "window", "popup": is_popup, "title": target.get("title", "")})
+                    await ws.send_json(
+                        {
+                            "type": "window",
+                            "popup": is_popup,
+                            "hasPopup": picker.has_popup(pages),
+                            "title": target.get("title", ""),
+                        }
+                    )
                     async with session.ws_connect(
                         target["webSocketDebuggerUrl"], max_msg_size=16 * 1024 * 1024
                     ) as cdp_ws:

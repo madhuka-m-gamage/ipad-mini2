@@ -8,6 +8,7 @@
   var waBtn = document.getElementById("waBtn");
   var kbdBtn = document.getElementById("kbdBtn");
   var kbdProxy = document.getElementById("kbdProxy");
+  var winBtn = document.getElementById("winBtn");
 
   var proto = window.location.protocol === "https:" ? "wss:" : "ws:";
   var q = window.IPAD_CHROME_INITIAL
@@ -48,8 +49,10 @@
       urlInput.value = msg.url;
     } else if (msg.type === "notify") {
       showBanner(msg.title + (msg.body ? ": " + msg.body : ""), msg.call);
-    } else if (msg.type === "window" && msg.popup) {
-      showBanner("Showing the call window", true);
+    } else if (msg.type === "window") {
+      if (msg.popup) { showBanner("Showing the call window", true); }
+      winBtn.style.display = msg.hasPopup ? "inline-block" : "none";
+      winBtn.textContent = msg.popup ? "Show chats" : "Show call";
     }
   };
 
@@ -151,6 +154,8 @@
   };
   backBtn.onclick = function () { sendEvent({ action: "back" }); };
   waBtn.onclick = function () { sendEvent({ action: "navigate", url: "https://web.whatsapp.com" }); };
+
+  winBtn.onclick = function () { sendEvent({ action: "switchWindow" }); };
 
   kbdBtn.onclick = function () {
     kbdProxy.value = "";
