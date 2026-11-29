@@ -17,12 +17,11 @@
   var q = callTab ? "?window=call" : window.IPAD_CHROME_INITIAL
     ? "?initial=" + encodeURIComponent(window.IPAD_CHROME_INITIAL)
     : "";
-  var ws = new WebSocket(proto + "//" + window.location.host + "/ws/chrome" + q);
-
-  ws.binaryType = "blob";
+  var wsUrl = proto + "//" + window.location.host + "/ws/chrome";
+  var ws = null;
   var sink = window.IpadUI.frameSink(canvas);
 
-  ws.onmessage = function (ev) {
+  function onMessage(ev) {
     if (typeof ev.data !== "string") {
       // Ack on arrival so the next frame travels while this one decodes; only the newest waits.
       sendEvent({ action: "frameAck" });
@@ -57,7 +56,7 @@
       }
       window.IpadUI.refresh();
     }
-  };
+  }
 
   var banner = document.createElement("div");
   banner.className = "ipad-banner";
@@ -105,13 +104,32 @@
     var h = stage.clientHeight;
     var active = document.activeElement;
     if (active && active.tagName === "INPUT" && sentW) { return; }
-    if (!w || !h || (w === sentW && h === sentH) || ws.readyState !== 1) { return; }
+    if (!w || !h || (w === sentW && h === sentH) || !ws || ws.readyState !== 1) { return; }
     sentW = w;
     sentH = h;
     sendEvent({ action: "viewport", width: w, height: h });
   }
-  ws.onopen = function () { sentW = 0; sentH = 0; syncViewport(); };
   window.IpadUI.onLayout(syncViewport);
+
+  // iOS drops the socket of a background tab, so reconnect once this tab is on screen again.
+  var dropped = false;
+  function connect(url) {
+    dropped = false;
+    ws = new WebSocket(url);
+    ws.binaryType = "blob";
+    ws.onmessage = onMessage;
+    ws.onopen = function () { sentW = 0; sentH = 0; syncViewport(); };
+    ws.onclose = function () {
+      dropped = true;
+      setTimeout(reconnect, 1000);
+    };
+  }
+  function reconnect() {
+    if (dropped && !document.hidden) { connect(wsUrl + (callTab ? q : "")); }
+  }
+  document.addEventListener("visibilitychange", reconnect, false);
+
+  connect(wsUrl + q);
 
   function toCanvasCoords(clientX, clientY) {
     var rect = canvas.getBoundingClientRect();

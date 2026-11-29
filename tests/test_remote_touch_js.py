@@ -165,3 +165,29 @@ def test_call_tab_uses_call_socket_waits_and_goes_back_to_chats():
     assert out["hidden"] == "none"
     assert out["restart"] == {"action": "restartTab", "url": "https://web.whatsapp.com"}
     assert out["closed"] == 1 and out["href"] == "/whatsapp"
+
+
+def test_dropped_tab_reconnects_when_visible_without_renavigating():
+    stubs = CALL_TAB_STUBS + """
+      var onVisible = null;
+      document.addEventListener = function (t, fn) { if (t === "visibilitychange") { onVisible = fn; } };
+      window.IPAD_CHROME_INITIAL = "https://web.whatsapp.com";
+    """
+    out = run_js(stubs + CHROME_JS, """
+      document.hidden = true;
+      window.lastWs.onclose();
+      while (timers.length) { timers.shift()(); }
+      out.whileHidden = urls.length;
+      document.hidden = false;
+      onVisible();
+      out.urls = urls;
+      onVisible();
+      out.count = urls.length;
+      window.lastWs.onclose();
+      while (timers.length) { timers.shift()(); }
+      out.again = urls.length;
+    """)
+    assert out["whileHidden"] == 1
+    assert out["urls"][0].endswith("?initial=https%3A%2F%2Fweb.whatsapp.com")
+    assert out["urls"][1].endswith("/ws/chrome")
+    assert out["count"] == 2 and out["again"] == 3
