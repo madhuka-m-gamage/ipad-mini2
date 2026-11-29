@@ -243,30 +243,29 @@ import json
 import os
 from aiohttp import WSMsgType, web
 
+from ipad_hub.pages import page_head
+
 BRIDGE_KEY = web.AppKey("desktop_bridge", WaylandDesktopBridge)
 
 
 def _desktop_html() -> str:
     return (
-        "<!doctype html><html><head><meta charset='utf-8'>"
-        "<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no'>"
-        "<meta name='apple-mobile-web-app-capable' content='yes'>"
-        "<link rel='stylesheet' href='/static/hub.css'><title>Antigravity Remote</title></head><body>"
-        "<div class='ipad-topbar'>"
-        "<a class='ipad-btn ipad-btn-secondary' href='/'>Hub</a>"
-        "<div>"
-        "<button class='ipad-btn' id='connectBtn' type='button'>Connect Desktop / Window</button> "
-        "<button class='ipad-btn ipad-btn-secondary' id='modeBtn' type='button'>Left click</button> "
-        "<button class='ipad-btn ipad-btn-secondary' id='fitBtn' type='button'>Fit</button> "
+        page_head("Antigravity Remote", zoomable=False, body_class="ipad-app")
+        + "<div class='ipad-topbar'>"
+        "<a class='ipad-btn ipad-btn-secondary' href='/'>&#8249; Hub</a>"
+        "<span class='ipad-title'>Antigravity Remote</span>"
+        "<span class='ipad-spacer'></span>"
+        "<div class='ipad-group'>"
+        "<button class='ipad-btn' id='connectBtn' type='button'>Connect</button>"
+        "<button class='ipad-btn ipad-btn-secondary' id='modeBtn' type='button'>Left click</button>"
+        "<button class='ipad-btn ipad-btn-secondary' id='fitBtn' type='button'>Fit</button>"
         "<button class='ipad-btn ipad-btn-secondary' id='kbdBtn' type='button'>Keyboard</button>"
         "</div></div>"
-        "<div class='ipad-stage' id='deskStage' style='overflow:auto'>"
-        "<canvas id='deskCanvas' class='ipad-canvas' width='1280' height='720'></canvas>"
-        "<div id='deskStatus' style='position:absolute;left:14px;top:14px;"
-        "background:rgba(15,20,29,0.82);padding:8px 12px;border-radius:8px;font-size:14px'>"
+        "<div class='ipad-stage' id='deskStage' style='overflow:auto;-webkit-overflow-scrolling:touch'>"
+        "<canvas id='deskCanvas' class='ipad-canvas' width='1280' height='720' style='margin:0 auto'></canvas>"
+        "<div id='deskStatus' class='ipad-pill' role='status'>"
         "Tap Connect, then approve the share dialog on the laptop.</div>"
-        "<input id='kbdProxy' autocomplete='off' autocapitalize='off' "
-        "style='position:fixed;left:-9999px;top:0;opacity:0'>"
+        "<input id='kbdProxy' class='ipad-offscreen' autocomplete='off' autocorrect='off' autocapitalize='off'>"
         "</div><script src='/static/desktop.js'></script></body></html>"
     )
 

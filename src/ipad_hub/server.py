@@ -15,12 +15,20 @@ from ipad_hub.config import HubConfig, detect_lan_ip
 from ipad_hub.device import inspect_usb_ipad
 from ipad_hub.media_bridge import register_media_bridge_routes
 from ipad_hub.media_devices import attach_media_lifecycle, register_media_device_routes
+from ipad_hub.pages import page_head
 from ipad_hub.profile import build_mobileconfig
 from ipad_hub.signaling import create_public_call_app
 
 STATIC_DIR = Path(__file__).parent / "static"
 APP_ROUTES = ("/chrome", "/whatsapp", "/call", "/youtube", "/desktop")
 HUB_CONFIG_KEY = web.AppKey("hub_config", HubConfig)
+LAUNCHPAD_TILES = (
+    ("/whatsapp", "&#128172;", "#1f9d55", "WhatsApp Web", "Chats and calls with the iPad camera, mic and speaker"),
+    ("/call", "&#127909;", "#0e8a8a", "Video Call", "Direct camera &amp; mic calls with Android phones"),
+    ("/chrome", "&#127760;", "#2663eb", "Chrome Hub", "Desktop Chrome with Sinhala &amp; English input"),
+    ("/youtube", "&#9654;", "#c93838", "YouTube H.264", "Hardware-decoded MP4 video search &amp; playback"),
+    ("/desktop", "&#128421;", "#7048c9", "Antigravity Remote", "Touch control for Ubuntu Wayland &amp; Antigravity IDE"),
+)
 
 
 def create_http_bootstrap_app(config: HubConfig, tls: TlsBundle) -> web.Application:
@@ -40,8 +48,9 @@ def create_http_bootstrap_app(config: HubConfig, tls: TlsBundle) -> web.Applicat
             "<style>body{font-family:-apple-system,sans-serif;background:#0f141d;color:#eef3fb;"
             "padding:24px;max-width:760px;margin:auto}"
             ".box{background:#192334;padding:18px;border-radius:12px;margin:14px 0}"
-            "a.btn{display:inline-block;background:#2663eb;color:#fff;padding:12px 18px;"
-            "border-radius:8px;text-decoration:none;font-weight:700}</style></head><body>"
+            "a.btn{display:inline-block;background:#2663eb;color:#fff;padding:0 20px;line-height:48px;"
+            "min-height:48px;border-radius:10px;text-decoration:none;font-weight:700;touch-action:manipulation}"
+            "html{-webkit-text-size-adjust:100%}</style></head><body>"
             "<h1>Madhuka iPad Mini 2 Companion Setup</h1>"
             "<div class='box'><h3>Step 1: Install Companion Profile</h3>"
             "<p>Tap below in Safari, then open <b>Settings &gt; General &gt; Profile</b> to install.</p>"
@@ -94,25 +103,16 @@ def create_https_hub_app(config: HubConfig) -> web.Application:
             if dev
             else "Wi-Fi Companion Mode"
         )
+        tiles = "".join(
+            f"<a class='ipad-tile' href='{href}'><span class='ipad-icon' style='background:{color}'>{icon}</span>"
+            f"<strong>{name}</strong><span>{blurb}</span></a>"
+            for href, icon, color, name, blurb in LAUNCHPAD_TILES
+        )
         html = (
-            "<!doctype html><html><head><meta charset='utf-8'>"
-            "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-            "<meta name='apple-mobile-web-app-capable' content='yes'>"
-            "<link rel='stylesheet' href='/static/hub.css'>"
-            "<title>iPad Companion Hub</title></head><body>"
-            f"<div class='ipad-topbar'><strong>iPad Companion Hub</strong><span>{badge}</span></div>"
-            "<div class='ipad-wrap'><div class='ipad-grid'>"
-            "<a class='ipad-tile' href='/chrome'><strong>Chrome Hub</strong>"
-            "<span>Desktop Chrome 158 with Sinhala &amp; English input</span></a>"
-            "<a class='ipad-tile' href='/whatsapp'><strong>WhatsApp Web</strong>"
-            "<span>Full WhatsApp messaging via Chrome session</span></a>"
-            "<a class='ipad-tile' href='/call'><strong>Video Call</strong>"
-            "<span>Direct camera &amp; mic calls with Android phones</span></a>"
-            "<a class='ipad-tile' href='/youtube'><strong>YouTube H.264</strong>"
-            "<span>Hardware-decoded MP4 video search &amp; playback</span></a>"
-            "<a class='ipad-tile' href='/desktop'><strong>Antigravity Remote</strong>"
-            "<span>Touch control for Ubuntu Wayland &amp; Antigravity IDE</span></a>"
-            "</div></div></body></html>"
+            page_head("iPad Companion Hub")
+            + "<div class='ipad-topbar'><span class='ipad-title'>iPad Companion Hub</span>"
+            f"<span class='ipad-spacer'></span><span class='ipad-badge'>{badge}</span></div>"
+            f"<div class='ipad-wrap'><div class='ipad-grid'>{tiles}</div></div></body></html>"
         )
         return web.Response(text=html, content_type="text/html")
 
