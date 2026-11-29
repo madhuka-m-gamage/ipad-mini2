@@ -198,3 +198,15 @@ async def test_browser_pages_offer_a_restart_button_in_the_panel(aiohttp_client,
     for path in ("/chrome", "/whatsapp"):
         html = await (await client.get(path)).text()
         assert html.index("pullBar") < html.index("id='restartBtn'") < html.index("pullTab")
+
+
+def test_view_fix_restores_the_ipad_size_when_a_window_goes_fullscreen():
+    from ipad_hub.chrome_bridge import view_fix
+
+    # Fullscreen (a call window's maximize button) snaps headless Chrome to its own 800x600 screen.
+    assert view_fix({"deviceWidth": 800, "deviceHeight": 600}, [768, 1004]) == {
+        "method": "Emulation.setDeviceMetricsOverride",
+        "params": {"width": 768, "height": 1004, "deviceScaleFactor": 1, "mobile": False},
+    }
+    assert view_fix({"deviceWidth": 1024, "deviceHeight": 704}, [1024, 704]) is None
+    assert view_fix({}, [1024, 704]) is None
