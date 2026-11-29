@@ -32,6 +32,10 @@
     if (nextBlob) { var b = nextBlob; nextBlob = null; decode(b); }
   }
   img.onload = function () {
+    if (canvas.width !== img.width || canvas.height !== img.height) {
+      canvas.width = img.width;
+      canvas.height = img.height;
+    }
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     frameDone();
   };
@@ -51,14 +55,15 @@
       showBanner(msg.title + (msg.body ? ": " + msg.body : ""), msg.call);
     } else if (msg.type === "window") {
       if (msg.popup) { showBanner("Showing the call window", true); }
-      winBtn.style.display = msg.hasPopup ? "inline-block" : "none";
+      winBtn.style.display = msg.hasPopup ? "" : "none";
       winBtn.textContent = msg.popup ? "Show chats" : "Show call";
+      window.IpadUI.refresh();
     }
   };
 
   var banner = document.createElement("div");
-  banner.style.cssText = "position:fixed;left:50%;top:60px;width:640px;margin-left:-320px;padding:16px 20px;" +
-    "border-radius:12px;font-size:20px;font-weight:700;text-align:center;display:none;z-index:50";
+  banner.className = "ipad-banner";
+  banner.style.display = "none";
   document.body.appendChild(banner);
   var bannerTimer = null;
 
@@ -76,6 +81,23 @@
       ws.send(JSON.stringify(obj));
     }
   }
+
+  // Ask the remote Chrome for a page the size of the stage, so it reflows on rotation and draws 1:1.
+  var stage = document.getElementById("chromeStage");
+  var sentW = 0;
+  var sentH = 0;
+  function syncViewport() {
+    var w = stage.clientWidth;
+    var h = stage.clientHeight;
+    var active = document.activeElement;
+    if (active && active.tagName === "INPUT" && sentW) { return; }
+    if (!w || !h || (w === sentW && h === sentH) || ws.readyState !== 1) { return; }
+    sentW = w;
+    sentH = h;
+    sendEvent({ action: "viewport", width: w, height: h });
+  }
+  ws.onopen = function () { sentW = 0; sentH = 0; syncViewport(); };
+  window.IpadUI.onLayout(syncViewport);
 
   function toCanvasCoords(clientX, clientY) {
     var rect = canvas.getBoundingClientRect();
