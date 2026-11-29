@@ -15,6 +15,8 @@ WEBCLIP_SPECS: tuple[tuple[str, str, str, tuple[int, int, int], str], ...] = (
     ("youtube", "YouTube", "/youtube", (229, 57, 53), "Y"),
     ("desktop", "Antigravity", "/desktop", (103, 58, 183), "A"),
 )
+# iOS 12 only allows camera and mic inside Safari itself, not in full-screen Home Screen apps.
+SAFARI_WEBCLIPS = frozenset({"whatsapp", "call"})
 
 
 def _render_icon_png(bg_rgb: tuple[int, int, int], glyph: str) -> bytes:
@@ -40,7 +42,7 @@ def _det_uuid(seed: str) -> str:
 
 
 def build_mobileconfig(base_https_url: str, ca_cert_der: bytes) -> bytes:
-    """Return an Apple XML .mobileconfig with Root CA and 5 FullScreen WebClips."""
+    """Return an Apple XML .mobileconfig with the Root CA and 5 Home Screen WebClips."""
     base = base_https_url.rstrip("/")
     payloads: list[dict[str, object]] = [
         {
@@ -58,11 +60,11 @@ def build_mobileconfig(base_https_url: str, ca_cert_der: bytes) -> bytes:
     for slug, label, path, color, glyph in WEBCLIP_SPECS:
         payloads.append(
             {
-                "FullScreen": True,
+                "FullScreen": slug not in SAFARI_WEBCLIPS,
                 "Icon": _render_icon_png(color, glyph),
                 "IsRemovable": True,
                 "Label": label,
-                "PayloadDescription": f"Launches {label} in full-screen mode",
+                "PayloadDescription": f"Launches {label}",
                 "PayloadDisplayName": label,
                 "PayloadIdentifier": f"local.madhuka.ipadhub.webclip.{slug}",
                 "PayloadType": "com.apple.webClip.managed",
@@ -76,7 +78,7 @@ def build_mobileconfig(base_https_url: str, ca_cert_der: bytes) -> bytes:
     profile: dict[str, object] = {
         "PayloadContent": payloads,
         "PayloadDescription": (
-            "Installs local HTTPS certificate and full-screen Chrome, WhatsApp, "
+            "Installs local HTTPS certificate and Home Screen Chrome, WhatsApp, "
             "Video Call, YouTube, and Antigravity apps for iPad Mini 2."
         ),
         "PayloadDisplayName": "Madhuka iPad Mini 2 Companion Hub",

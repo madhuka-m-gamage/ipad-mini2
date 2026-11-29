@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -46,6 +47,17 @@ def chrome_media_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
     env["PULSE_SINK"] = SPEAKER_SINK
     env["PULSE_SOURCE"] = MIC_SOURCE
     return env
+
+
+def prefer_virtual_camera(user_data_dir: Path, device: Path = CAMERA_DEVICE) -> None:
+    """Make the iPad Camera Chrome's default, ahead of the laptop webcam. Chrome must not be running."""
+    prefs_path = user_data_dir / "Default" / "Preferences"
+    prefs = json.loads(prefs_path.read_text()) if prefs_path.exists() else {}
+    media = prefs.setdefault("media", {})
+    media["default_video_capture_Device"] = str(device)
+    media.pop("video_input", None)
+    prefs_path.parent.mkdir(parents=True, exist_ok=True)
+    prefs_path.write_text(json.dumps(prefs))
 
 
 def build_camera_writer_args(device: Path = CAMERA_DEVICE) -> list[str]:

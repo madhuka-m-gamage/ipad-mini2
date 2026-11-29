@@ -10,7 +10,7 @@ import aiohttp
 from aiohttp import WSMsgType, web
 
 from ipad_hub.config import HubConfig
-from ipad_hub.media_devices import chrome_media_env
+from ipad_hub.media_devices import chrome_media_env, prefer_virtual_camera
 
 CHROME_MGR_KEY = web.AppKey("chrome_manager", "ChromeSessionManager")
 DESKTOP_UA = (
@@ -139,6 +139,7 @@ class ChromeSessionManager:
         async with self._lock:
             if self._proc is None or self._proc.returncode is not None:
                 self.user_data_dir.mkdir(parents=True, exist_ok=True)
+                prefer_virtual_camera(self.user_data_dir)
                 args = build_chrome_launch_args(
                     self.chrome_binary, self.cdp_port, self.user_data_dir
                 )
@@ -172,7 +173,16 @@ class ChromeSessionManager:
         self._proc = None
 
 
-def _chrome_shell_html(initial_url: str, title: str) -> str:
+def _chrome_shell_html(initial_url: str, title: str, with_media: bool = False) -> str:
+    media_controls = (
+        "<button class='ipad-btn' id='mediaBtn' type='button'>Start iPad audio</button> "
+        "<button class='ipad-btn ipad-btn-secondary' id='micBtn' type='button'>Mute</button> "
+        "<button class='ipad-btn ipad-btn-secondary' id='camBtn' type='button'>Camera off</button> "
+        "<button class='ipad-btn ipad-btn-secondary' id='flipBtn' type='button'>Flip</button> "
+        "<span id='mediaStatus' style='font-size:13px'></span>"
+        "<audio id='callAudio' autoplay playsinline></audio>"
+    ) if with_media else ""
+    media_script = "<script src='/static/media.js'></script>" if with_media else ""
     return (
         "<!doctype html><html><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no'>"
@@ -187,13 +197,15 @@ def _chrome_shell_html(initial_url: str, title: str) -> str:
         "<button class='ipad-btn ipad-btn-secondary' id='waBtn' type='button'>WhatsApp</button> "
         "<button class='ipad-btn ipad-btn-secondary' id='kbdBtn' type='button'>Keyboard</button>"
         "</div>"
-        "<div class='ipad-stage'>"
+        + (f"<div class='ipad-topbar'>{media_controls}</div>" if with_media else "")
+        + "<div class='ipad-stage'>"
         "<canvas id='chromeCanvas' class='ipad-canvas' width='1024' height='768'></canvas>"
         "<input id='kbdProxy' autocomplete='off' autocapitalize='off' "
         "style='position:fixed;left:-9999px;top:0;opacity:0'>"
         "</div>"
         f"<script>window.IPAD_CHROME_INITIAL = {initial_url!r};</script>"
         "<script src='/static/chrome.js'></script>"
+        f"{media_script}"
         "</body></html>"
     )
 
@@ -218,7 +230,7 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
 
     async def handle_whatsapp(_request: web.Request) -> web.Response:
         return web.Response(
-            text=_chrome_shell_html("https://web.whatsapp.com", "WhatsApp Web"),
+            text=_chrome_shell_html("https://web.whatsapp.com", "WhatsApp Web", with_media=True),
             content_type="text/html",
         )
 

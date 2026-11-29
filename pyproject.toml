@@ -9,6 +9,7 @@ description = "Companion Hub for iPad Mini 2 (iOS 12.5.8) on Ubuntu"
 requires-python = ">=3.11"
 dependencies = [
     "aiohttp>=3.9",
+    "aiortc>=1.9",
     "pillow>=10.0",
 ]
 
