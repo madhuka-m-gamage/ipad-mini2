@@ -39,14 +39,22 @@ async def test_chrome_and_whatsapp_routes_render_shell(aiohttp_client, tmp_path:
     assert "web.whatsapp.com" in await wa_resp.text()
 
 
-def test_choose_target_prefers_newest_popup_then_main():
-    from ipad_hub.chrome_bridge import choose_target
+def test_window_picker_follows_new_windows_ignores_old_and_can_pin_main():
+    from ipad_hub.chrome_bridge import WindowPicker
 
-    main = {"id": "M", "webSocketDebuggerUrl": "ws://x/M"}
-    call = {"id": "C", "webSocketDebuggerUrl": "ws://x/C"}
-    assert choose_target([main], "M") is main
-    assert choose_target([call, main], "M") is call
-    assert choose_target([], "M") is None
+    main = {"id": "M"}
+    stale = {"id": "S"}
+    call1 = {"id": "C1"}
+    call2 = {"id": "C2"}
+    picker = WindowPicker("M", ["M", "S"])
+    assert picker.choose([stale, main]) is main
+    assert picker.choose([call1, stale, main]) is call1
+    assert picker.choose([main, call1, call2, stale]) is call2
+    assert picker.choose([call1, main]) is call1
+    picker.prefer_main = True
+    assert picker.choose([call1, main]) is main
+    assert picker.has_popup([call1, main]) is True
+    assert WindowPicker("M", ["M"]).choose([]) is None
 
 
 def test_notification_event_flags_calls():

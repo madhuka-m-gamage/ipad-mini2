@@ -55,7 +55,7 @@ def _call_html(room_id: str, share_base: str, can_create: bool) -> str:
         "<div>"
         f"{new_link}"
         "<button class='ipad-btn ipad-btn-secondary' id='copyBtn' type='button'>Copy Link</button> "
-        "<button class='ipad-btn ipad-btn-secondary' id='flipBtn' type='button'>Flip</button> "
+        "<button class='ipad-btn ipad-btn-secondary' id='flipBtn' type='button'>Camera: Front</button> "
         "<button class='ipad-btn ipad-btn-secondary' id='muteBtn' type='button'>Mute</button> "
         "<button class='ipad-btn ipad-btn-danger' id='hangupBtn' type='button'>Reset</button>"
         "</div></div>"

@@ -13,6 +13,15 @@
   var micMuted = false;
   var camOff = false;
 
+  function videoConstraints() {
+    // Same small size and frame rate for both cameras; bigger back-camera frames add delay on the iPad Mini 2.
+    return { facingMode: facing, width: { ideal: 640, max: 640 }, height: { ideal: 480, max: 480 }, frameRate: { ideal: 24, max: 24 } };
+  }
+
+  function labelFlip() {
+    if (flipBtn) { flipBtn.textContent = facing === "user" ? "Camera: Front" : "Camera: Back"; }
+  }
+
   function setStatus(txt) {
     if (statusEl) { statusEl.textContent = txt; }
   }
@@ -31,7 +40,7 @@
   function getMedia(withVideo) {
     return navigator.mediaDevices.getUserMedia({
       audio: true,
-      video: withVideo ? { facingMode: facing, width: 640, height: 480 } : false
+      video: withVideo ? videoConstraints() : false
     });
   }
 
@@ -104,7 +113,8 @@
   function flip() {
     if (!stream || !pc || !pc.getSenders) { return; }
     facing = facing === "user" ? "environment" : "user";
-    navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: 640, height: 480 } }).then(function (s) {
+    labelFlip();
+    navigator.mediaDevices.getUserMedia({ video: videoConstraints() }).then(function (s) {
       var newTrack = s.getVideoTracks()[0];
       var senders = pc.getSenders();
       for (var i = 0; i < senders.length; i++) {
@@ -116,7 +126,11 @@
       }
       stream.addTrack(newTrack);
       newTrack.enabled = !camOff;
-    }).catch(function () { setStatus("Could not switch camera"); });
+    }).catch(function () {
+      facing = facing === "user" ? "environment" : "user";
+      labelFlip();
+      setStatus("Could not switch camera");
+    });
   }
 
   mediaBtn.onclick = function () { if (pc) { stop(); } else { start(); } };
@@ -131,6 +145,7 @@
     camBtn.textContent = camOff ? "Camera on" : "Camera off";
   };
   flipBtn.onclick = flip;
+  labelFlip();
 
   var volLabel = document.getElementById("volLabel");
   var gain = 2;
