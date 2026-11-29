@@ -398,7 +398,7 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
 
         async def send_frame(frame: bytes | None) -> None:
             if frame is not None and not ws.closed:
-                await ws.send_bytes(frame)
+                await ws.send_bytes(frame, compress=0)
         msg_id = 0
 
         def next_id() -> int:

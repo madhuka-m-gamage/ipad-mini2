@@ -298,7 +298,7 @@ async def _pump_frames(bridge: WaylandDesktopBridge, ws: web.WebSocketResponse, 
             frames = extract_jpeg_frames(buf)
             frame = gate.offer(frames[-1], time.monotonic()) if frames else None
             if frame is not None:
-                await ws.send_bytes(frame)
+                await ws.send_bytes(frame, compress=0)
     finally:
         if proc.returncode is None:
             proc.kill()
@@ -362,7 +362,7 @@ def register_desktop_routes(app: web.Application) -> None:
                         if ev.get("action") == "frameAck":
                             frame = gate.ack(time.monotonic())
                             if frame is not None and not ws.closed:
-                                await ws.send_bytes(frame)
+                                await ws.send_bytes(frame, compress=0)
                             continue
                         await asyncio.to_thread(_apply_input, bridge, ev)
                     except Exception:

@@ -58,3 +58,8 @@ def test_pull_tab_is_a_44px_target_and_panel_slides_with_transform():
 def test_idle_call_controls_fade_and_ignore_touches():
     idle = re.search(r"\.ipad-idle \.ipad-fade \{([^}]*)\}", HUB_CSS).group(1)
     assert "opacity: 0" in idle and "pointer-events: none" in idle
+
+
+def test_status_pill_and_self_view_move_below_the_open_panel():
+    for sel in (r"\.ipad-pill \{([^}]*)\}", r"\.ipad-local \{([^}]*)\}"):
+        assert "top: calc(12px + var(--pull-h, 0px))" in re.search(sel, HUB_CSS).group(1)

@@ -76,3 +76,49 @@ def test_frame_sink_decodes_one_and_keeps_only_newest():
     assert out["firstSrc"] == "u1:a"
     assert out["nextSrc"] == "u2:c"
     assert out["revoked"] == ["u1:a"] and out["drawn"] == 1 and out["size"] == [800, 600]
+
+
+BAR_DOM = """
+  function el() {
+    return { handlers: {}, className: "ipad-pull", style: {}, attrs: {}, parentNode: null,
+             addEventListener: function (t, fn) { this.handlers[t] = fn; },
+             setAttribute: function (k, v) { this.attrs[k] = v; } };
+  }
+  var bar = el(); var tab = el();
+  bar.firstChild = { offsetHeight: 120, parentNode: bar };
+  var docHandlers = {}; var rootProps = {};
+  document.getElementById = function (id) { return id === "pullBar" ? bar : id === "pullTab" ? tab : null; };
+  document.addEventListener = function (t, fn) { (docHandlers[t] = docHandlers[t] || []).push(fn); };
+  document.documentElement = { style: { setProperty: function (k, v) { rootProps[k] = v; } } };
+  function touch(y) { return { touches: [{ clientY: y }], targetTouches: [{ clientY: y }], preventDefault: function () {} }; }
+"""
+
+
+def run_with_bar(body: str) -> dict:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    script = ("(function () {" + STUBS + BAR_DOM + UI_JS
+              + "var ready = docHandlers.DOMContentLoaded; for (var i = 0; i < ready.length; i++) { ready[i](); }"
+              + body + "console.log(JSON.stringify(out));})();")
+    return json.loads(subprocess.run([node, "-e", script], capture_output=True, text=True, check=True).stdout)
+
+
+def test_cancelled_tab_drag_leaves_no_half_open_panel():
+    out = run_with_bar("""
+      tab.handlers.touchstart(touch(10));
+      tab.handlers.touchmove(touch(60));
+      out.dragging = bar.style.transform;
+      tab.handlers.touchcancel(touch(60));
+      out.cls = bar.className; out.transform = bar.style.transform;
+    """)
+    assert out["dragging"] != ""
+    assert out["cls"] == "ipad-pull" and out["transform"] == ""
+
+
+def test_open_panel_publishes_its_height_for_overlays_below_it():
+    out = run_with_bar("""
+      window.IpadUI.openBar(true); out.open = rootProps["--pull-h"];
+      window.IpadUI.closeBar(); out.closed = rootProps["--pull-h"];
+    """)
+    assert out["open"] == "120px" and out["closed"] == "0px"

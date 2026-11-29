@@ -126,6 +126,10 @@
     isOpen = open;
     pinned = open && pin === true;
     bar.className = open ? "ipad-pull is-open" : "ipad-pull";
+    bar.style.webkitTransform = "";
+    bar.style.transform = "";
+    // Overlays that sit at the top of the stage (status pill, self-view) move below the open panel.
+    document.documentElement.style.setProperty("--pull-h", open ? sheet.offsetHeight + "px" : "0px");
     tab.setAttribute("aria-expanded", open ? "true" : "false");
     tab.setAttribute("aria-label", open ? "Hide controls" : "Show controls");
     if (!open) {
@@ -145,7 +149,7 @@
     var dragPx = 0;
 
     tab.addEventListener("touchstart", function (ev) {
-      startY = ev.touches[0].clientY;
+      startY = ev.targetTouches[0].clientY;
       sheetPx = sheet.offsetHeight;
       dragPx = 0;
       bar.className += " is-dragging";
@@ -153,7 +157,7 @@
     }, false);
     tab.addEventListener("touchmove", function (ev) {
       if (startY === null) { return; }
-      dragPx = ev.touches[0].clientY - startY;
+      dragPx = ev.targetTouches[0].clientY - startY;
       var y = Math.max(-sheetPx, Math.min(0, (isOpen ? 0 : -sheetPx) + dragPx));
       bar.style.webkitTransform = "translate3d(0," + y + "px,0)";
       bar.style.transform = "translate3d(0," + y + "px,0)";
@@ -162,10 +166,12 @@
     tab.addEventListener("touchend", function (ev) {
       if (startY === null) { return; }
       startY = null;
-      bar.style.webkitTransform = "";
-      bar.style.transform = "";
       setOpen(settleOpen(dragPx, sheetPx, isOpen));
       ev.preventDefault();
+    }, false);
+    tab.addEventListener("touchcancel", function () {
+      startY = null;
+      setOpen(isOpen, pinned);
     }, false);
     tab.addEventListener("click", function () { setOpen(!isOpen); }, false);
 

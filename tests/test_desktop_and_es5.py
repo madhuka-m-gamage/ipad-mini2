@@ -69,8 +69,8 @@ async def test_pump_frames_sends_binary_newest_frame_through_gate(monkeypatch):
         def __init__(self):
             self.sent_bytes, self.sent_json = [], []
 
-        async def send_bytes(self, data):
-            self.sent_bytes.append(data)
+        async def send_bytes(self, data, compress=None):
+            self.sent_bytes.append((data, compress))
 
         async def send_json(self, data):
             self.sent_json.append(data)
@@ -79,5 +79,5 @@ async def test_pump_frames_sends_binary_newest_frame_through_gate(monkeypatch):
     bridge = SimpleNamespace(pw_fd=3, node_id=1)
     ws = FakeWs()
     await _pump_frames(bridge, ws, FrameGate())
-    assert ws.sent_bytes == [b"\xff\xd8B\xff\xd9"]
+    assert ws.sent_bytes == [(b"\xff\xd8B\xff\xd9", 0)]
     assert ws.sent_json == []
