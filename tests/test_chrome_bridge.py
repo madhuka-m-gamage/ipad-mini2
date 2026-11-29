@@ -111,3 +111,90 @@ def test_frame_gate_recovers_when_a_stalled_ack_never_arrives():
     assert gate.offer(b"f3", now=3.0) == b"f3"
     assert gate.offer(b"f4", now=3.1) is None
     assert gate.ack(now=3.2) == b"f4"
+
+
+
+async def fake_cdp(aiohttp_server, answer_pages: bool = True):
+    from aiohttp import web
+
+    calls = []
+
+    async def json_list(request):
+        port = request.url.port
+        return web.json_response([
+            {"id": "A", "type": "page", "url": "https://web.whatsapp.com/",
+             "webSocketDebuggerUrl": f"ws://127.0.0.1:{port}/page/A"},
+            {"id": "W", "type": "service_worker", "url": "https://web.whatsapp.com/sw.js"},
+            {"id": "B", "type": "page", "url": "about:blank", "webSocketDebuggerUrl": f"ws://127.0.0.1:{port}/page/B"},
+            {"id": "C", "type": "page", "url": "https://web.whatsapp.com/"},  # attached elsewhere: no debugger URL
+        ])
+
+    async def json_version(request):
+        return web.json_response({"webSocketDebuggerUrl": f"ws://127.0.0.1:{request.url.port}/browser"})
+
+    async def socket(request):
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        async for msg in ws:
+            data = msg.json()
+            calls.append((request.path, data["method"], data.get("params", {})))
+            if request.path == "/browser" or answer_pages:
+                await ws.send_json({"id": data["id"], "result": {}})
+        return ws
+
+    app = web.Application()
+    app.router.add_get("/json/list", json_list)
+    app.router.add_get("/json/version", json_version)
+    app.router.add_get("/browser", socket)
+    app.router.add_get("/page/{id}", socket)
+    server = await aiohttp_server(app)
+    return server, calls
+
+
+async def test_restart_tab_opens_a_fresh_page_then_closes_every_old_page(aiohttp_server, tmp_path: Path):
+    from ipad_hub.chrome_bridge import ChromeSessionManager
+
+    server, calls = await fake_cdp(aiohttp_server)
+    mgr = ChromeSessionManager("chrome", server.port, tmp_path)
+    await mgr.restart_tab("https://web.whatsapp.com")
+    assert [(m, p) for _, m, p in calls] == [
+        ("Target.createTarget", {"url": "https://web.whatsapp.com"}),
+        ("Target.closeTarget", {"targetId": "A"}),
+        ("Target.closeTarget", {"targetId": "B"}),
+        ("Target.closeTarget", {"targetId": "C"}),
+    ]
+
+
+async def test_page_responds_tells_a_live_page_from_a_hung_one(aiohttp_server):
+    from ipad_hub.chrome_bridge import page_responds
+
+    live, _ = await fake_cdp(aiohttp_server, answer_pages=True)
+    hung, _ = await fake_cdp(aiohttp_server, answer_pages=False)
+    assert await page_responds(f"ws://127.0.0.1:{live.port}/page/A", timeout=0.5) is True
+    assert await page_responds(f"ws://127.0.0.1:{hung.port}/page/A", timeout=0.5) is False
+    assert await page_responds("ws://127.0.0.1:1/page/A", timeout=0.5) is False
+
+
+def test_hang_watch_reports_once_after_two_missed_checks_and_rearms_on_recovery():
+    from ipad_hub.chrome_bridge import HangWatch
+
+    watch = HangWatch()
+    assert [watch.note(ok) for ok in (True, False, False, False, True, False, False)] == [
+        False, False, True, False, False, False, True,
+    ]
+
+
+def test_restart_url_only_reopens_web_pages():
+    from ipad_hub.chrome_bridge import restart_url
+
+    assert restart_url("https://web.whatsapp.com") == "https://web.whatsapp.com"
+    assert restart_url("http://example.com/a") == "http://example.com/a"
+    assert restart_url("javascript:alert(1)") == "https://www.google.com"
+    assert restart_url(None) == "https://www.google.com"
+
+
+async def test_browser_pages_offer_a_restart_button_in_the_panel(aiohttp_client, tmp_path: Path):
+    client = await aiohttp_client(create_https_hub_app(HubConfig(host_ip="127.0.0.1", data_dir=tmp_path)))
+    for path in ("/chrome", "/whatsapp"):
+        html = await (await client.get(path)).text()
+        assert html.index("pullBar") < html.index("id='restartBtn'") < html.index("pullTab")
