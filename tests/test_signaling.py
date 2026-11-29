@@ -66,6 +66,7 @@ async def test_public_app_serves_only_call_pages(aiohttp_client, tmp_path: Path)
     assert "https://laptop.example.ts.net" in text
     assert "href='/'" not in text
     assert (await client.get("/static/call.js")).status == 200
+    assert (await client.get("/static/camera.js")).status == 200
     for path in (
         "/", "/call", "/whatsapp", "/chrome", "/desktop", "/youtube",
         "/ws/chrome", "/api/device", "/api/media/status", "/static/chrome.js", "/static/media.js",
