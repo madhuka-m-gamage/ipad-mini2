@@ -144,6 +144,18 @@
     ev.preventDefault();
   }, false);
 
+  // A cancelled drag must still release the button, or the laptop keeps dragging.
+  canvas.addEventListener("touchcancel", function (ev) {
+    if (dragging) {
+      var p = norm(ev.changedTouches[0].clientX, ev.changedTouches[0].clientY);
+      mover.flush();
+      send({ action: "up", nx: p.nx, ny: p.ny, button: button });
+    }
+    startPt = null;
+    dragging = false;
+    lastY = null;
+  }, false);
+
   canvas.addEventListener("touchend", function (ev) {
     if (dragging) {
       var last = ev.changedTouches[0];

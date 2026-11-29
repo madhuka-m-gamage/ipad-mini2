@@ -122,3 +122,35 @@ def test_open_panel_publishes_its_height_for_overlays_below_it():
       window.IpadUI.closeBar(); out.closed = rootProps["--pull-h"];
     """)
     assert out["open"] == "120px" and out["closed"] == "0px"
+
+
+def test_mouse_click_outside_closes_panel_without_clicking_the_page():
+    out = run_with_bar("""
+      var log = [];
+      function ev(target) {
+        return { target: target, preventDefault: function () { log.push("prevent"); },
+                 stopPropagation: function () { log.push("stop"); } };
+      }
+      function fire(type, e) { var f = docHandlers[type] || []; for (var i = 0; i < f.length; i++) { f[i](e); } }
+      var outside = { parentNode: null };
+      window.IpadUI.openBar(true);
+      fire("mousedown", ev(outside));
+      out.cls = bar.className;
+      log = []; fire("click", ev(outside)); out.swallowed = log.slice();
+      log = []; fire("mousedown", ev(outside)); fire("click", ev(outside)); out.next = log.slice();
+    """)
+    assert out["cls"] == "ipad-pull"
+    assert out["swallowed"] == ["stop", "prevent"]
+    assert out["next"] == []
+
+
+def test_mouse_activity_in_the_panel_restarts_auto_hide():
+    out = run_with_bar("""
+      var armed = 0;
+      window.IpadUI.openBar();
+      setTimeout = function () { armed++; return armed; };
+      clearTimeout = function () {};
+      bar.handlers.mousemove({}); bar.handlers.mousedown({});
+      out.armed = armed;
+    """)
+    assert out["armed"] == 2

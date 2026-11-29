@@ -175,7 +175,9 @@
     }, false);
     tab.addEventListener("click", function () { setOpen(!isOpen); }, false);
 
-    bar.addEventListener("touchstart", function () { if (!pinned) { armHide(); } }, false);
+    bar.addEventListener("touchstart", armHide, false);
+    bar.addEventListener("mousedown", armHide, false);
+    bar.addEventListener("mousemove", armHide, false);
     bar.addEventListener("click", function (ev) {
       var el = ev.target;
       while (el && el !== bar) {
@@ -192,6 +194,24 @@
         ev.preventDefault();
       }
     }, { capture: true, passive: false });
+
+    // A mouse still fires click after a prevented mousedown, so that click is swallowed too.
+    var swallowClick = false;
+    document.addEventListener("mousedown", function (ev) {
+      swallowClick = isOpen && !inside(ev.target);
+      if (swallowClick) {
+        setOpen(false);
+        ev.stopPropagation();
+        ev.preventDefault();
+      }
+    }, true);
+    document.addEventListener("click", function (ev) {
+      if (swallowClick) {
+        swallowClick = false;
+        ev.stopPropagation();
+        ev.preventDefault();
+      }
+    }, true);
   }
 
   window.addEventListener("resize", schedule, false);
