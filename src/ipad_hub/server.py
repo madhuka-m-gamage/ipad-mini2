@@ -175,8 +175,11 @@ async def _serve_both(config: HubConfig) -> None:
 
     print(f"Setup URL (open in iPad Safari): {config.base_http_url}")
     print(f"HTTPS Hub URL:                   {config.base_https_url}")
-    stop_event = asyncio.Event()
-    await stop_event.wait()
+    try:
+        await asyncio.Event().wait()
+    finally:
+        await https_runner.cleanup()
+        await http_runner.cleanup()
 
 
 def main() -> None:

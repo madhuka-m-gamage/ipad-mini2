@@ -124,6 +124,42 @@ def translate_touch_to_cdp(event: dict[str, Any]) -> list[dict[str, Any]]:
     return []
 
 
+NOTIFY_BINDING = "ipadHubNotify"
+NOTIFY_HOOK_JS = (
+    "(function(){if(window.__ipadHubHook||!window.Notification){return;}window.__ipadHubHook=1;"
+    "var N=window.Notification;"
+    "function H(t,o){try{window.ipadHubNotify(JSON.stringify({title:String(t),"
+    "body:o&&o.body?String(o.body):''}));}catch(e){}return new N(t,o);}"
+    "H.prototype=N.prototype;"
+    "H.requestPermission=function(cb){if(cb){cb('granted');}return Promise.resolve('granted');};"
+    "Object.defineProperty(H,'permission',{get:function(){return 'granted';}});"
+    "window.Notification=H;})();"
+)
+CALL_WORDS = ("call", "calling", "ringing")
+
+
+def choose_target(pages: list[dict[str, Any]], main_id: str) -> dict[str, Any] | None:
+    """Show the newest extra window (a WhatsApp call window) if there is one, else the main page."""
+    popups = [p for p in pages if p.get("id") != main_id]
+    if popups:
+        return popups[0]
+    return next((p for p in pages if p.get("id") == main_id), None)
+
+
+def notification_event(params: dict[str, Any]) -> dict[str, Any] | None:
+    """Turn a hooked WhatsApp notification into a banner event for the iPad."""
+    if params.get("name") != NOTIFY_BINDING:
+        return None
+    try:
+        data = json.loads(params.get("payload", ""))
+    except ValueError:
+        return None
+    title = str(data.get("title", ""))
+    body = str(data.get("body", ""))
+    text = f"{title} {body}".lower()
+    return {"type": "notify", "title": title, "body": body, "call": any(w in text for w in CALL_WORDS)}
+
+
 class ChromeSessionManager:
     """Lifecycle manager for the shared Chrome headless process."""
 
@@ -162,6 +198,16 @@ class ChromeSessionManager:
                     except Exception:
                         await asyncio.sleep(0.15)
             raise RuntimeError("Timed out waiting for Chrome DevTools target")
+
+    async def list_pages(self) -> list[dict[str, Any]]:
+        """Page targets with a debugger URL, newest first as Chrome reports them."""
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.get(f"http://127.0.0.1:{self.cdp_port}/json/list", timeout=2.0) as resp:
+                    targets = await resp.json()
+        except Exception:
+            return []
+        return [t for t in targets if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
 
     async def stop(self) -> None:
         if self._proc and self._proc.returncode is None:
@@ -239,12 +285,15 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
         await ws.prepare(request)
 
         try:
-            cdp_ws_url = await mgr.ensure_started()
+            main_ws_url = await mgr.ensure_started()
         except Exception as exc:
             await ws.send_json({"type": "error", "message": str(exc)})
             await ws.close()
             return ws
 
+        main_id = main_ws_url.rsplit("/", 1)[-1]
+        initial = request.query.get("initial", "")
+        current: dict[str, Any] = {"cdp": None}
         msg_id = 0
 
         def next_id() -> int:
@@ -252,82 +301,91 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
             msg_id += 1
             return msg_id
 
-        async with aiohttp.ClientSession() as session:
-            async with session.ws_connect(cdp_ws_url, max_msg_size=16 * 1024 * 1024) as cdp_ws:
-                await cdp_ws.send_json({"id": next_id(), "method": "Page.enable"})
-                await cdp_ws.send_json(
-                    {
-                        "id": next_id(),
-                        "method": "Emulation.setDeviceMetricsOverride",
-                        "params": {
-                            "width": 1024,
-                            "height": 768,
-                            "deviceScaleFactor": 1,
-                            "mobile": False,
-                        },
-                    }
-                )
-                initial = request.query.get("initial", "")
-                if initial:
-                    await cdp_ws.send_json(
-                        {"id": next_id(), "method": "Page.navigate", "params": {"url": initial}}
-                    )
-                await cdp_ws.send_json(
-                    {
-                        "id": next_id(),
-                        "method": "Page.startScreencast",
-                        "params": {
-                            "format": "jpeg",
-                            "quality": 74,
-                            "maxWidth": 1024,
-                            "maxHeight": 768,
-                            "everyNthFrame": 1,
-                        },
-                    }
-                )
+        async def send_cmd(cdp_ws: aiohttp.ClientWebSocketResponse, method: str, params: dict | None = None) -> None:
+            await cdp_ws.send_json({"id": next_id(), "method": method, "params": params or {}})
 
-                async def cdp_to_ipad() -> None:
-                    async for cmsg in cdp_ws:
-                        if cmsg.type != WSMsgType.TEXT:
-                            continue
-                        payload = json.loads(cmsg.data)
-                        method = payload.get("method")
-                        if method == "Page.screencastFrame":
-                            params = payload["params"]
-                            await cdp_ws.send_json(
-                                {
-                                    "id": next_id(),
-                                    "method": "Page.screencastFrameAck",
-                                    "params": {"sessionId": params["sessionId"]},
-                                }
-                            )
-                            if not ws.closed:
-                                await ws.send_json({"type": "frame", "data": params["data"]})
-                        elif method == "Page.frameNavigated":
-                            frame = payload.get("params", {}).get("frame", {})
-                            if not frame.get("parentId") and not ws.closed:
-                                await ws.send_json({"type": "url", "url": frame.get("url", "")})
+        async def ipad_to_cdp() -> None:
+            async for imsg in ws:
+                if imsg.type != WSMsgType.TEXT:
+                    continue
+                cdp_ws = current["cdp"]
+                if cdp_ws is None or cdp_ws.closed:
+                    continue
+                ev = json.loads(imsg.data)
+                if ev.get("action") == "back":
+                    await send_cmd(cdp_ws, "Runtime.evaluate", {"expression": "history.back()"})
+                    continue
+                for cmd in translate_touch_to_cdp(ev):
+                    cmd["id"] = next_id()
+                    await cdp_ws.send_json(cmd)
 
-                relay_task = asyncio.create_task(cdp_to_ipad())
-                try:
-                    async for imsg in ws:
-                        if imsg.type != WSMsgType.TEXT:
-                            continue
-                        ev = json.loads(imsg.data)
-                        if ev.get("action") == "back":
-                            await cdp_ws.send_json(
-                                {
-                                    "id": next_id(),
-                                    "method": "Runtime.evaluate",
-                                    "params": {"expression": "history.back()"},
-                                }
-                            )
-                            continue
-                        for cmd in translate_touch_to_cdp(ev):
-                            cmd["id"] = next_id()
-                            await cdp_ws.send_json(cmd)
-                finally:
-                    relay_task.cancel()
+        async def cdp_to_ipad(cdp_ws: aiohttp.ClientWebSocketResponse) -> None:
+            async for cmsg in cdp_ws:
+                if cmsg.type != WSMsgType.TEXT:
+                    continue
+                payload = json.loads(cmsg.data)
+                method = payload.get("method")
+                if method == "Page.screencastFrame":
+                    params = payload["params"]
+                    await send_cmd(cdp_ws, "Page.screencastFrameAck", {"sessionId": params["sessionId"]})
+                    if not ws.closed:
+                        await ws.send_json({"type": "frame", "data": params["data"]})
+                elif method == "Page.frameNavigated":
+                    frame = payload.get("params", {}).get("frame", {})
+                    if not frame.get("parentId") and not ws.closed:
+                        await ws.send_json({"type": "url", "url": frame.get("url", "")})
+                elif method == "Runtime.bindingCalled" and not ws.closed:
+                    event = notification_event(payload.get("params", {}))
+                    if event:
+                        await ws.send_json(event)
+
+        async def wait_for_switch(target_id: str) -> None:
+            while True:
+                await asyncio.sleep(1.0)
+                target = choose_target(await mgr.list_pages(), main_id)
+                if target is None or target["id"] != target_id:
+                    return
+
+        reader = asyncio.create_task(ipad_to_cdp())
+        try:
+            async with aiohttp.ClientSession() as session:
+                while not reader.done():
+                    target = choose_target(await mgr.list_pages(), main_id)
+                    if target is None:
+                        break
+                    is_popup = target["id"] != main_id
+                    await ws.send_json({"type": "window", "popup": is_popup, "title": target.get("title", "")})
+                    async with session.ws_connect(
+                        target["webSocketDebuggerUrl"], max_msg_size=16 * 1024 * 1024
+                    ) as cdp_ws:
+                        await send_cmd(cdp_ws, "Page.enable")
+                        await send_cmd(
+                            cdp_ws,
+                            "Emulation.setDeviceMetricsOverride",
+                            {"width": 1024, "height": 768, "deviceScaleFactor": 1, "mobile": False},
+                        )
+                        if not is_popup:
+                            await send_cmd(cdp_ws, "Runtime.enable")
+                            await send_cmd(cdp_ws, "Runtime.addBinding", {"name": NOTIFY_BINDING})
+                            await send_cmd(cdp_ws, "Page.addScriptToEvaluateOnNewDocument", {"source": NOTIFY_HOOK_JS})
+                            await send_cmd(cdp_ws, "Runtime.evaluate", {"expression": NOTIFY_HOOK_JS})
+                            if initial:
+                                await send_cmd(cdp_ws, "Page.navigate", {"url": initial})
+                                initial = ""
+                        await send_cmd(
+                            cdp_ws,
+                            "Page.startScreencast",
+                            {"format": "jpeg", "quality": 74, "maxWidth": 1024, "maxHeight": 768, "everyNthFrame": 1},
+                        )
+                        current["cdp"] = cdp_ws
+                        relay = asyncio.create_task(cdp_to_ipad(cdp_ws))
+                        watcher = asyncio.create_task(wait_for_switch(target["id"]))
+                        await asyncio.wait({reader, relay, watcher}, return_when=asyncio.FIRST_COMPLETED)
+                        current["cdp"] = None
+                        relay.cancel()
+                        watcher.cancel()
+        finally:
+            reader.cancel()
 
         return ws
 
