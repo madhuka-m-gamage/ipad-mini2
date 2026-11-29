@@ -13,7 +13,7 @@ from aiohttp import WSMsgType, web
 
 from ipad_hub.config import HubConfig
 from ipad_hub.media_devices import chrome_media_env, prefer_virtual_camera
-from ipad_hub.pages import page_head
+from ipad_hub.pages import page_head, pull_bar
 
 CHROME_MGR_KEY = web.AppKey("chrome_manager", "ChromeSessionManager")
 DEFAULT_VIEWPORT = (1024, 768)
@@ -316,27 +316,32 @@ def _chrome_shell_html(initial_url: str, title: str, with_media: bool = False) -
         "aria-label='Volume up'>+</button>"
         "</div>"
         "<span id='mediaStatus' class='ipad-status' role='status'></span>"
-        "<audio id='callAudio' autoplay playsinline></audio>"
         "</div>"
     ) if with_media else ""
+    media_audio = "<audio id='callAudio' autoplay playsinline></audio>" if with_media else ""
     media_script = "<script src='/static/camera.js'></script><script src='/static/media.js'></script>" if with_media else ""
     return (
         page_head(title, zoomable=False, body_class="ipad-app")
-        + "<div class='ipad-topbar'>"
-        "<div class='ipad-group'>"
-        "<a class='ipad-btn ipad-btn-secondary' href='/'>&#8249; Hub</a>"
-        "<button class='ipad-btn ipad-btn-secondary ipad-btn-icon' id='backBtn' type='button' "
-        "aria-label='Back'>&larr;</button>"
-        "</div>"
-        "<input id='urlInput' class='ipad-input ipad-fill' type='text' autocomplete='off' "
-        "autocorrect='off' autocapitalize='off' spellcheck='false' placeholder='Enter URL or search'>"
-        "<div class='ipad-group'>"
-        "<button class='ipad-btn' id='goBtn' type='button'>Go</button>"
-        "<button class='ipad-btn ipad-btn-secondary' id='waBtn' type='button'>WhatsApp</button>"
-        "<button class='ipad-btn ipad-btn-secondary' id='kbdBtn' type='button'>Keyboard</button>"
-        "<button class='ipad-btn ipad-btn-success' id='winBtn' type='button' style='display:none'>Show call</button>"
-        "</div></div>"
-        + media_controls
+        + pull_bar(
+            "Browser controls",
+            "<div class='ipad-topbar'>"
+            "<div class='ipad-group'>"
+            "<a class='ipad-btn ipad-btn-secondary' href='/'>&#8249; Hub</a>"
+            "<button class='ipad-btn ipad-btn-secondary ipad-btn-icon' id='backBtn' type='button' "
+            "aria-label='Back'>&larr;</button>"
+            "</div>"
+            "<input id='urlInput' class='ipad-input ipad-fill' type='text' autocomplete='off' "
+            "autocorrect='off' autocapitalize='off' spellcheck='false' placeholder='Enter URL or search'>"
+            "<div class='ipad-group'>"
+            "<button class='ipad-btn' id='goBtn' type='button' data-pull-close>Go</button>"
+            "<button class='ipad-btn ipad-btn-secondary' id='waBtn' type='button' data-pull-close>WhatsApp</button>"
+            "<button class='ipad-btn ipad-btn-secondary' id='kbdBtn' type='button' data-pull-close>Keyboard</button>"
+            "<button class='ipad-btn ipad-btn-success' id='winBtn' type='button' style='display:none'>"
+            "Show call</button>"
+            "</div></div>",
+            media_controls,
+        )
+        + media_audio
         + "<div class='ipad-stage ipad-stage-center' id='chromeStage'>"
         "<canvas id='chromeCanvas' class='ipad-canvas' width='1024' height='768'></canvas>"
         "<input id='kbdProxy' class='ipad-offscreen' autocomplete='off' autocorrect='off' autocapitalize='off'>"
