@@ -59,6 +59,22 @@ def clamp_viewport(width: Any, height: Any) -> tuple[int, int]:
     return max(320, min(1366, w)), max(240, min(1366, h))
 
 
+def metrics_override(width: int, height: int) -> dict[str, Any]:
+    return {
+        "method": "Emulation.setDeviceMetricsOverride",
+        "params": {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False},
+    }
+
+
+def view_fix(metadata: dict[str, Any], view: list[int]) -> dict[str, Any] | None:
+    """Going fullscreen (a call window's maximize button) drops the emulated iPad size and snaps headless
+    Chrome to its own 800x600 screen; the screencast frame's size shows it, so re-apply the iPad's."""
+    size = [metadata.get("deviceWidth"), metadata.get("deviceHeight")]
+    if None in size or size == list(view):
+        return None
+    return metrics_override(*view)
+
+
 def translate_touch_to_cdp(event: dict[str, Any]) -> list[dict[str, Any]]:
     """Map touch/scroll/keyboard UI events from iPad Safari into CDP commands."""
     action = event.get("action")
@@ -476,11 +492,8 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
         async def apply_view(cdp_ws: aiohttp.ClientWebSocketResponse) -> None:
             # The remote page takes the iPad stage's size, so it reflows on rotation and draws 1:1.
             width, height = view
-            await send_cmd(
-                cdp_ws,
-                "Emulation.setDeviceMetricsOverride",
-                {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False},
-            )
+            fix = metrics_override(width, height)
+            await send_cmd(cdp_ws, fix["method"], fix["params"])
             await send_cmd(
                 cdp_ws,
                 "Page.startScreencast",
@@ -529,6 +542,9 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
                 if method == "Page.screencastFrame":
                     params = payload["params"]
                     await send_cmd(cdp_ws, "Page.screencastFrameAck", {"sessionId": params["sessionId"]})
+                    fix = view_fix(params.get("metadata", {}), view)
+                    if fix:
+                        await send_cmd(cdp_ws, fix["method"], fix["params"])
                     await send_frame(gate.offer(base64.b64decode(params["data"]), time.monotonic()))
                 elif method == "Page.frameNavigated":
                     frame = payload.get("params", {}).get("frame", {})
