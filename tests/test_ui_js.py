@@ -1,0 +1,78 @@
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+UI_JS = Path("src/ipad_hub/static/ui.js").read_text()
+
+STUBS = """
+var out = {};
+var frames = [];
+function requestAnimationFrame(fn) { frames.push(fn); return frames.length; }
+function runFrames() { var f = frames; frames = []; for (var i = 0; i < f.length; i++) { f[i](); } }
+var window = { addEventListener: function () {}, innerHeight: 1024, pageYOffset: 0,
+               requestAnimationFrame: requestAnimationFrame };
+var document = { addEventListener: function () {}, querySelectorAll: function () { return []; },
+                 getElementById: function () { return null; } };
+"""
+
+
+def run_js(body: str) -> dict:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    script = "(function () {" + STUBS + UI_JS + body + "console.log(JSON.stringify(out));})();"
+    return json.loads(subprocess.run([node, "-e", script], capture_output=True, text=True, check=True).stdout)
+
+
+def test_settle_open_rules():
+    out = run_js("""
+      var s = window.IpadUI.settleOpen;
+      out.r = [s(3, 120, false), s(3, 120, true), s(40, 120, false), s(20, 120, false),
+               s(-40, 120, true), s(-20, 120, true)];
+    """)
+    assert out["r"] == [True, False, True, False, False, True]
+
+
+def test_coalesce_sends_one_summed_update_per_frame():
+    out = run_js("""
+      var sent = [];
+      var c = window.IpadUI.coalesce(function (dx, dy, x, y) { sent.push([dx, dy, x, y]); });
+      c.add(2, 3, 10, 10); c.add(4, 5, 20, 30);
+      out.before = sent.length; out.queued = frames.length;
+      runFrames();
+      out.first = sent.slice();
+      c.add(1, 1, 5, 5); runFrames();
+      out.second = sent[1];
+      c.add(2, 2, 7, 7); c.flush();
+      out.flushed = sent[2];
+      runFrames();
+      out.total = sent.length;
+    """)
+    assert out["before"] == 0 and out["queued"] == 1
+    assert out["first"] == [[6, 8, 20, 30]]
+    assert out["second"] == [1, 1, 5, 5]
+    assert out["flushed"] == [2, 2, 7, 7] and out["total"] == 3
+
+
+def test_frame_sink_decodes_one_and_keeps_only_newest():
+    out = run_js("""
+      var imgs = []; var n = 0; var revoked = []; var drawn = 0;
+      function Image() { imgs.push(this); }
+      window.Image = Image;
+      window.URL = { createObjectURL: function (b) { n += 1; return "u" + n + ":" + b; },
+                     revokeObjectURL: function (u) { revoked.push(u); } };
+      var canvas = { width: 0, height: 0, getContext: function () { return { drawImage: function () { drawn++; } }; } };
+      var sink = window.IpadUI.frameSink(canvas);
+      sink.push("a"); sink.push("b"); sink.push("c");
+      var img = imgs[0];
+      out.firstSrc = img.src;
+      img.width = 800; img.height = 600; img.onload();
+      out.nextSrc = img.src; out.revoked = revoked.slice(); out.drawn = drawn;
+      out.size = [canvas.width, canvas.height];
+    """)
+    assert out["firstSrc"] == "u1:a"
+    assert out["nextSrc"] == "u2:c"
+    assert out["revoked"] == ["u1:a"] and out["drawn"] == 1 and out["size"] == [800, 600]

@@ -126,11 +126,41 @@ body > .ipad-topbar:first-child { padding-top: calc(6px + env(safe-area-inset-to
   padding: 16px; margin-bottom: 16px;
 }
 
+/* Pull-down controls: the panel waits above the screen and only its tab shows, so the stage keeps the full height. */
+.ipad-pull {
+  position: fixed; left: 0; right: 0; top: 0; z-index: 30;
+  -webkit-transform: translate3d(0, -100%, 0); transform: translate3d(0, -100%, 0);
+  -webkit-transition: -webkit-transform 180ms ease-out; transition: transform 180ms ease-out;
+}
+.ipad-pull.is-open { -webkit-transform: none; transform: none; }
+.ipad-pull.is-dragging { -webkit-transition: none; transition: none; }
+.ipad-pull-sheet {
+  background: var(--bar); padding-top: env(safe-area-inset-top);
+  max-height: 75vh; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+}
+.ipad-pull-sheet > .ipad-topbar { border-bottom: 0; }
+.ipad-pull-tab {
+  position: absolute; top: 100%; left: 50%;
+  width: 64px; margin-left: -32px; height: 44px; padding: 0;
+  background: transparent; border: 0; cursor: pointer;
+  -webkit-appearance: none; appearance: none;
+}
+.ipad-pull-tab::before {
+  content: ""; position: absolute; left: 0; top: 0; width: 64px; height: 22px;
+  background: rgba(15,20,29,0.6); border-radius: 0 0 11px 11px;
+}
+.ipad-pull-tab::after {
+  content: ""; position: absolute; left: 14px; top: 8px; width: 36px; height: 5px;
+  background: rgba(255,255,255,0.7); border-radius: 3px;
+}
+
 /* Full-screen stage: ui.js sets its height to what is left below the bars. */
 .ipad-stage {
   position: relative; width: 100%; height: calc(100vh - 57px);
   background: #000; overflow: hidden;
 }
+body.ipad-app .ipad-stage { height: 100vh; }
 .ipad-stage-center {
   display: -webkit-flex; display: flex;
   -webkit-align-items: center; align-items: center;

@@ -27,3 +27,13 @@ def page_head(title: str, zoomable: bool = True, body_class: str = "") -> str:
         "<script src='/static/ui.js'></script>"
         f"</head><body{cls}>"
     )
+
+
+def pull_bar(label: str, *rows: str) -> str:
+    """Toolbar rows in a panel that hides above the screen; ui.js slides it down from its tab."""
+    return (
+        f"<div class='ipad-pull' id='pullBar' role='toolbar' aria-label='{escape(label)}'>"
+        f"<div class='ipad-pull-sheet'>{''.join(rows)}</div>"
+        "<button class='ipad-pull-tab' id='pullTab' type='button' aria-label='Show controls' "
+        "aria-expanded='false' aria-controls='pullBar'></button></div>"
+    )

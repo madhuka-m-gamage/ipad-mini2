@@ -5,6 +5,7 @@ import pytest
 
 from ipad_hub.chrome_bridge import DEFAULT_VIEWPORT, clamp_viewport
 from ipad_hub.config import HubConfig
+from ipad_hub.pages import pull_bar
 from ipad_hub.server import create_https_hub_app
 from ipad_hub.signaling import create_public_call_app
 
@@ -37,3 +38,18 @@ def test_clamp_viewport_keeps_sizes_sane():
     assert clamp_viewport(768, 900) == (768, 900)
     assert clamp_viewport(100, 5000) == (320, 1366)
     assert clamp_viewport("x", None) == DEFAULT_VIEWPORT
+
+
+def test_pull_bar_wraps_rows_in_labelled_toolbar_with_tab():
+    html = pull_bar("Chrome controls", "<div class='ipad-topbar'>A</div>", "<div class='ipad-topbar'>B</div>")
+    for part in ("role='toolbar'", "aria-label='Chrome controls'", "id='pullTab'", "aria-expanded='false'",
+                 "aria-controls='pullBar'"):
+        assert part in html
+    assert html.index(">A<") < html.index(">B<") < html.index("pullTab")
+
+
+def test_pull_tab_is_a_44px_target_and_panel_slides_with_transform():
+    tab = re.search(r"\.ipad-pull-tab \{([^}]*)\}", HUB_CSS).group(1)
+    assert "height: 44px" in tab and "width: 64px" in tab
+    panel = re.search(r"\.ipad-pull \{([^}]*)\}", HUB_CSS).group(1)
+    assert "position: fixed" in panel and "translate3d(0, -100%, 0)" in panel
