@@ -61,3 +61,16 @@ def test_notification_event_flags_calls():
     msg = notification_event({"name": NOTIFY_BINDING, "payload": json.dumps({"title": "Amma", "body": "Hi"})})
     assert msg["call"] is False
     assert notification_event({"name": "other", "payload": "{}"}) is None
+
+
+def test_frame_gate_keeps_one_in_flight_and_only_newest_pending():
+    from ipad_hub.chrome_bridge import FrameGate
+
+    gate = FrameGate(stall_timeout=1.0)
+    assert gate.offer(b"f1", now=0.0) == b"f1"
+    assert gate.offer(b"f2", now=0.1) is None
+    assert gate.offer(b"f3", now=0.2) is None
+    assert gate.ack(now=0.3) == b"f3"
+    assert gate.ack(now=0.4) is None
+    assert gate.offer(b"f4", now=0.5) == b"f4"
+    assert gate.offer(b"f5", now=2.0) == b"f5"
