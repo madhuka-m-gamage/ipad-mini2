@@ -13,6 +13,7 @@ from aiohttp import web
 from ipad_hub.certs import TlsBundle, ensure_tls_bundle
 from ipad_hub.config import HubConfig, detect_lan_ip
 from ipad_hub.device import inspect_usb_ipad
+from ipad_hub.media_bridge import register_media_bridge_routes
 from ipad_hub.media_devices import attach_media_lifecycle, register_media_device_routes
 from ipad_hub.profile import build_mobileconfig
 
@@ -126,6 +127,7 @@ def create_https_hub_app(config: HubConfig) -> web.Application:
 
     # Feature modules register routes automatically as implemented
     register_media_device_routes(app)
+    register_media_bridge_routes(app)
 
     try:
         from ipad_hub.signaling import register_call_routes

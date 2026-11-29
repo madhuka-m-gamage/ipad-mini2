@@ -10,6 +10,7 @@ from ipad_hub.media_devices import (
     build_pactl_load_commands,
     chrome_media_env,
     placeholder_frame,
+    prefer_virtual_camera,
 )
 from ipad_hub.server import create_https_hub_app
 
@@ -52,3 +53,16 @@ async def test_media_status_endpoint_reports_device_flags(aiohttp_client, tmp_pa
     assert resp.status == 200
     body = await resp.json()
     assert set(body) == {"speaker", "mic", "camera", "camera_feeding"}
+
+
+def test_prefer_virtual_camera_keeps_other_prefs_and_resets_ranking(tmp_path: Path):
+    prefs = tmp_path / "Default" / "Preferences"
+    prefs.parent.mkdir(parents=True)
+    prefs.write_text('{"media": {"device_id_salt": "x", "video_input": {"r": 1}}, "other": 2}')
+    prefer_virtual_camera(tmp_path, Path("/dev/video10"))
+    import json
+    data = json.loads(prefs.read_text())
+    assert data["other"] == 2
+    assert data["media"]["device_id_salt"] == "x"
+    assert data["media"]["default_video_capture_Device"] == "/dev/video10"
+    assert "video_input" not in data["media"]
