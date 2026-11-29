@@ -177,6 +177,29 @@ RESTART_FALLBACK_URL = "https://www.google.com"
 HANG_CHECK_SECONDS = 5.0
 
 
+WINDOW_TYPES = ("page",)
+
+
+def split_windows(targets: list[dict[str, Any]], port: int) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """Split Target.getTargets into the main page (the first one opened by nobody) and every other window."""
+    main: dict[str, Any] | None = None
+    popups: list[dict[str, Any]] = []
+    for info in targets:
+        if info.get("type") not in WINDOW_TYPES:
+            continue
+        window = {
+            "id": info["targetId"],
+            "title": info.get("title", ""),
+            "url": info.get("url", ""),
+            "webSocketDebuggerUrl": f"ws://127.0.0.1:{port}/devtools/page/{info['targetId']}",
+        }
+        if main is None and not info.get("openerId"):
+            main = window
+        else:
+            popups.append(window)
+    return main, popups
+
+
 def restart_url(url: Any) -> str:
     """The page a restarted tab opens: the iPad's current web page, never a script or local URL."""
     text = str(url or "")
@@ -289,6 +312,8 @@ class ChromeSessionManager:
         self.user_data_dir = user_data_dir
         self._proc: asyncio.subprocess.Process | None = None
         self._lock = asyncio.Lock()
+        self._main_id = ""
+        self._opened: list[str] = []
 
     async def ensure_started(self) -> str:
         """Start Chrome if needed and return the first page target WebSocket URL."""
@@ -306,18 +331,36 @@ class ChromeSessionManager:
                     env=chrome_media_env(),
                 )
 
-            base = f"http://127.0.0.1:{self.cdp_port}"
-            async with aiohttp.ClientSession() as session:
-                for _ in range(40):
-                    try:
-                        async with session.get(f"{base}/json/list", timeout=1.0) as resp:
-                            targets = await resp.json()
-                            for tgt in targets:
-                                if tgt.get("type") == "page" and tgt.get("webSocketDebuggerUrl"):
-                                    return str(tgt["webSocketDebuggerUrl"])
-                    except Exception:
-                        await asyncio.sleep(0.15)
+            for _ in range(40):
+                main, _popups = await self.windows()
+                if main:
+                    return str(main["webSocketDebuggerUrl"])
+                await asyncio.sleep(0.15)
             raise RuntimeError("Timed out waiting for Chrome DevTools target")
+
+    async def windows(self) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        """The main page and the other windows in opening order, as Chrome has them now."""
+        try:
+            async with aiohttp.ClientSession() as session:
+                base = f"http://127.0.0.1:{self.cdp_port}"
+                async with session.get(f"{base}/json/version", timeout=2.0) as resp:
+                    browser_ws = (await resp.json())["webSocketDebuggerUrl"]
+                async with asyncio.timeout(3.0):
+                    async with session.ws_connect(browser_ws, max_msg_size=16 * 1024 * 1024) as bws:
+                        await bws.send_json({"id": 1, "method": "Target.getTargets"})
+                        reply = await bws.receive_json()
+            main, popups = split_windows(reply["result"]["targetInfos"], self.cdp_port)
+        except Exception:
+            return None, []
+        # Keep the page already known as main, and list the rest oldest first: a window opened with
+        # noopener has no openerId, and Chrome promises no order.
+        found = ([main] if main else []) + popups
+        by_id = {w["id"]: w for w in found}
+        if self._main_id not in by_id:
+            self._main_id = main["id"] if main else ""
+        others = [w["id"] for w in found if w["id"] != self._main_id]
+        self._opened = [i for i in self._opened if i in others] + [i for i in others if i not in self._opened]
+        return by_id.get(self._main_id), [by_id[i] for i in self._opened]
 
     async def grant_whatsapp_permissions(self) -> None:
         """Real notification permission, so WhatsApp stops asking and sends call/message notifications."""

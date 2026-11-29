@@ -114,7 +114,14 @@ def test_frame_gate_recovers_when_a_stalled_ack_never_arrives():
 
 
 
-async def fake_cdp(aiohttp_server, answer_pages: bool = True):
+TARGET_INFOS = [
+    {"targetId": "P", "type": "page", "openerId": "M", "url": "https://web.whatsapp.com/call", "title": "Call"},
+    {"targetId": "W", "type": "service_worker", "url": "https://web.whatsapp.com/sw.js", "title": ""},
+    {"targetId": "M", "type": "page", "url": "https://web.whatsapp.com/", "title": "WhatsApp"},
+]
+
+
+async def fake_cdp(aiohttp_server, answer_pages: bool = True, infos: list | None = None):
     from aiohttp import web
 
     calls = []
@@ -139,7 +146,8 @@ async def fake_cdp(aiohttp_server, answer_pages: bool = True):
             data = msg.json()
             calls.append((request.path, data["method"], data.get("params", {})))
             if request.path == "/browser" or answer_pages:
-                await ws.send_json({"id": data["id"], "result": {}})
+                result = {"targetInfos": TARGET_INFOS if infos is None else infos} if data["method"] == "Target.getTargets" else {}
+                await ws.send_json({"id": data["id"], "result": result})
         return ws
 
     app = web.Application()
@@ -210,3 +218,38 @@ def test_view_fix_restores_the_ipad_size_when_a_window_goes_fullscreen():
     }
     assert view_fix({"deviceWidth": 1024, "deviceHeight": 704}, [1024, 704]) is None
     assert view_fix({}, [1024, 704]) is None
+
+
+def test_split_windows_finds_main_by_opener_not_order():
+    from ipad_hub.chrome_bridge import split_windows
+
+    main, popups = split_windows(TARGET_INFOS, 9222)
+    assert main["id"] == "M" and main["webSocketDebuggerUrl"] == "ws://127.0.0.1:9222/devtools/page/M"
+    assert [p["id"] for p in popups] == ["P"]
+    assert split_windows([], 9222) == (None, [])
+
+
+async def test_manager_windows_reads_target_infos(aiohttp_server, tmp_path: Path):
+    from ipad_hub.chrome_bridge import ChromeSessionManager
+
+    server, _ = await fake_cdp(aiohttp_server)
+    main, popups = await ChromeSessionManager("chrome", server.port, tmp_path).windows()
+    assert main["id"] == "M" and [p["id"] for p in popups] == ["P"]
+
+
+async def test_manager_windows_keeps_its_main_page_and_opening_order(aiohttp_server, tmp_path: Path):
+    from ipad_hub.chrome_bridge import ChromeSessionManager
+
+    def page(tid, **extra):
+        return {"targetId": tid, "type": "page", "url": "https://web.whatsapp.com/", "title": tid, **extra}
+
+    infos = [page("M")]
+    server, _ = await fake_cdp(aiohttp_server, infos=infos)
+    mgr = ChromeSessionManager("chrome", server.port, tmp_path)
+    await mgr.windows()
+    infos[:] = [page("P1", openerId="M"), page("M")]
+    await mgr.windows()
+    # A noopener window has no openerId, and Chrome's list order is not the opening order.
+    infos[:] = [page("N"), page("P1", openerId="M"), page("M")]
+    main, popups = await mgr.windows()
+    assert main["id"] == "M" and [p["id"] for p in popups] == ["P1", "N"]
