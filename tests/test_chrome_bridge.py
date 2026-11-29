@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 from ipad_hub.chrome_bridge import build_chrome_launch_args, translate_touch_to_cdp
 from ipad_hub.config import HubConfig
@@ -45,22 +46,25 @@ async def test_chrome_and_whatsapp_routes_render_shell(aiohttp_client, tmp_path:
     assert wa_html.index("callAudio") > wa_html.index("pullTab")
 
 
-def test_window_picker_follows_new_windows_ignores_old_and_can_pin_main():
-    from ipad_hub.chrome_bridge import WindowPicker
+def test_main_mode_never_leaves_the_chats_page():
+    from ipad_hub.chrome_bridge import pick_window
 
-    main = {"id": "M"}
-    stale = {"id": "S"}
-    call1 = {"id": "C1"}
-    call2 = {"id": "C2"}
-    picker = WindowPicker("M", ["M", "S"])
-    assert picker.choose([stale, main]) is main
-    assert picker.choose([call1, stale, main]) is call1
-    assert picker.choose([main, call1, call2, stale]) is call2
-    assert picker.choose([call1, main]) is call1
-    picker.prefer_main = True
-    assert picker.choose([call1, main]) is main
-    assert picker.has_popup([call1, main]) is True
-    assert WindowPicker("M", ["M"]).choose([]) is None
+    m, p1 = {"id": "M"}, {"id": "P1"}
+    assert pick_window("main", m, [p1]) is m
+
+
+def test_call_mode_follows_newest_popup():
+    from ipad_hub.chrome_bridge import pick_window
+
+    m, p1, p2 = {"id": "M"}, {"id": "P1"}, {"id": "P2"}
+    assert pick_window("call", m, [p1, p2]) is p2
+    assert pick_window("call", m, []) is None
+
+
+def test_keep_awake_targets_every_other_window():
+    from ipad_hub.chrome_bridge import keep_awake_ids
+
+    assert keep_awake_ids("P2", {"id": "M"}, [{"id": "P1"}, {"id": "P2"}]) == ["M", "P1"]
 
 
 def test_notification_event_flags_calls():
@@ -253,3 +257,67 @@ async def test_manager_windows_keeps_its_main_page_and_opening_order(aiohttp_ser
     infos[:] = [page("N"), page("P1", openerId="M"), page("M")]
     main, popups = await mgr.windows()
     assert main["id"] == "M" and [p["id"] for p in popups] == ["P1", "N"]
+
+
+async def test_call_mode_waits_then_follows_new_window(aiohttp_client, aiohttp_server, tmp_path: Path):
+    from ipad_hub.chrome_bridge import CHROME_MGR_KEY
+
+    server, calls = await fake_cdp(aiohttp_server)
+
+    def window(tid):
+        return {"id": tid, "title": tid, "url": "", "webSocketDebuggerUrl": f"ws://127.0.0.1:{server.port}/page/{tid}"}
+
+    popups: list = []
+    app = create_https_hub_app(HubConfig(host_ip="127.0.0.1", data_dir=tmp_path))
+    mgr = app[CHROME_MGR_KEY]
+
+    async def ensure_started():
+        return window("M")["webSocketDebuggerUrl"]
+
+    async def windows():
+        return window("M"), list(popups)
+
+    async def nothing():
+        return None
+
+    mgr.ensure_started, mgr.windows, mgr.grant_whatsapp_permissions = ensure_started, windows, nothing
+    client = await aiohttp_client(app)
+    ws = await client.ws_connect("/ws/chrome?window=call")
+    first = await ws.receive_json(timeout=2)
+    assert first == {"type": "window", "mode": "call", "showing": False, "hasPopup": False, "title": ""}
+    popups.append(window("Call"))
+    second = await ws.receive_json(timeout=3)
+    assert second == {"type": "window", "mode": "call", "showing": True, "hasPopup": True, "title": "Call"}
+    await ws.close()
+    assert not any(path == "/page/M" and method == "Page.startScreencast" for path, method, _ in calls)
+
+
+async def test_reopening_the_chats_tab_does_not_reload_whatsapp(aiohttp_client, aiohttp_server, tmp_path: Path):
+    from ipad_hub.chrome_bridge import CHROME_MGR_KEY
+
+    server, calls = await fake_cdp(aiohttp_server)
+    main = {"id": "M", "title": "WhatsApp", "url": "https://web.whatsapp.com/",
+            "webSocketDebuggerUrl": f"ws://127.0.0.1:{server.port}/page/M"}
+    app = create_https_hub_app(HubConfig(host_ip="127.0.0.1", data_dir=tmp_path))
+    mgr = app[CHROME_MGR_KEY]
+
+    async def ensure_started():
+        return main["webSocketDebuggerUrl"]
+
+    async def windows():
+        return main, []
+
+    async def nothing():
+        return None
+
+    mgr.ensure_started, mgr.windows, mgr.grant_whatsapp_permissions = ensure_started, windows, nothing
+    client = await aiohttp_client(app)
+    ws = await client.ws_connect("/ws/chrome?initial=https%3A%2F%2Fweb.whatsapp.com")
+    await ws.receive_json(timeout=2)
+    for _ in range(40):
+        if any(method == "Page.startScreencast" for _, method, _ in calls):
+            break
+        await asyncio.sleep(0.05)
+    await ws.close()
+    methods = [method for _, method, _ in calls]
+    assert "Page.startScreencast" in methods and "Page.navigate" not in methods
