@@ -20,7 +20,19 @@ uv pip install -e ".[dev]"
 ```
 
 Open the printed `http://<lan-ip>:8080` URL in iPad Safari. Runtime options are CLI flags
-(`--host-ip`, `--http-port`, `--https-port`, `--cdp-port`, `--data-dir`); no environment variables or secrets.
+(`--host-ip`, `--http-port`, `--https-port`, `--cdp-port`, `--data-dir`, `--public-port`, `--public-url`,
+`--turn-url`, `--turn-user`, `--turn-pass`); no environment variables.
+
+### WhatsApp calls from the iPad
+
+Extra packages: `ffmpeg`, `pulseaudio-utils` (`pactl`, `pacat`, `parec`) on PipeWire, `v4l2loopback-dkms`.
+Run `sudo ./scripts/setup_virtual_camera.sh` once. The hub then creates a virtual speaker and mic and feeds the
+"iPad Camera"; on the WhatsApp page tap **Start iPad audio** so calls use the iPad's camera, mic and speaker.
+
+### Android video calls by link
+
+Run `./scripts/start_public_link.sh` once (Tailscale Funnel for the call-only app on `127.0.0.1:8090`), then
+`./scripts/start_hub.sh`. Open **Video Call** on the iPad and send the link to the Android phone.
 
 ## Checks (same as CI)
 
