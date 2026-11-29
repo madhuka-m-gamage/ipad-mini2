@@ -8,6 +8,7 @@
   var kbdBtn = document.getElementById("kbdBtn");
   var kbdProxy = document.getElementById("kbdProxy");
   var winBtn = document.getElementById("winBtn");
+  var restartBtn = document.getElementById("restartBtn");
 
   var proto = window.location.protocol === "https:" ? "wss:" : "ws:";
   var q = window.IPAD_CHROME_INITIAL
@@ -28,6 +29,11 @@
     var msg = JSON.parse(ev.data);
     if (msg.type === "url" && document.activeElement !== urlInput) {
       urlInput.value = msg.url;
+    } else if (msg.type === "restarted") {
+      window.location.reload();
+    } else if (msg.type === "hung") {
+      showBanner("The remote page is not responding. Tap here to restart it.", false, restartTab);
+      window.IpadUI.openBar();
     } else if (msg.type === "notify") {
       showBanner(msg.title + (msg.body ? ": " + msg.body : ""), msg.call);
     } else if (msg.type === "window") {
@@ -44,15 +50,25 @@
   banner.style.display = "none";
   document.body.appendChild(banner);
   var bannerTimer = null;
+  var bannerAction = null;
 
-  function showBanner(text, isCall) {
+  function showBanner(text, isCall, action) {
+    bannerAction = action || null;
     banner.textContent = text;
     banner.style.background = isCall ? "#1f9d55" : "#2c3b53";
     banner.style.display = "block";
     if (bannerTimer) { clearTimeout(bannerTimer); }
-    bannerTimer = setTimeout(function () { banner.style.display = "none"; }, isCall ? 15000 : 6000);
+    bannerTimer = setTimeout(function () { banner.style.display = "none"; }, action ? 30000 : isCall ? 15000 : 6000);
   }
-  banner.onclick = function () { banner.style.display = "none"; };
+  banner.onclick = function () {
+    banner.style.display = "none";
+    if (bannerAction) { bannerAction(); }
+  };
+
+  function restartTab() {
+    var url = urlInput.value || window.IPAD_CHROME_INITIAL || "";
+    sendEvent({ action: "restartTab", url: url });
+  }
 
   function sendEvent(obj) {
     if (ws && ws.readyState === 1) {
@@ -165,6 +181,10 @@
   waBtn.onclick = function () { sendEvent({ action: "navigate", url: "https://web.whatsapp.com" }); };
 
   winBtn.onclick = function () { sendEvent({ action: "switchWindow" }); };
+
+  restartBtn.onclick = function () {
+    if (window.confirm("Restart the remote page? A call in progress will end.")) { restartTab(); }
+  };
 
   kbdBtn.onclick = function () {
     kbdProxy.value = "";
