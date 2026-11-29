@@ -37,3 +37,27 @@ async def test_chrome_and_whatsapp_routes_render_shell(aiohttp_client, tmp_path:
     wa_resp = await client.get("/whatsapp")
     assert wa_resp.status == 200
     assert "web.whatsapp.com" in await wa_resp.text()
+
+
+def test_choose_target_prefers_newest_popup_then_main():
+    from ipad_hub.chrome_bridge import choose_target
+
+    main = {"id": "M", "webSocketDebuggerUrl": "ws://x/M"}
+    call = {"id": "C", "webSocketDebuggerUrl": "ws://x/C"}
+    assert choose_target([main], "M") is main
+    assert choose_target([call, main], "M") is call
+    assert choose_target([], "M") is None
+
+
+def test_notification_event_flags_calls():
+    import json
+
+    from ipad_hub.chrome_bridge import NOTIFY_BINDING, notification_event
+
+    call = notification_event(
+        {"name": NOTIFY_BINDING, "payload": json.dumps({"title": "Amma", "body": "Incoming video call"})}
+    )
+    assert call == {"type": "notify", "title": "Amma", "body": "Incoming video call", "call": True}
+    msg = notification_event({"name": NOTIFY_BINDING, "payload": json.dumps({"title": "Amma", "body": "Hi"})})
+    assert msg["call"] is False
+    assert notification_event({"name": "other", "payload": "{}"}) is None

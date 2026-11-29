@@ -26,8 +26,27 @@
       img.src = "data:image/jpeg;base64," + msg.data;
     } else if (msg.type === "url" && document.activeElement !== urlInput) {
       urlInput.value = msg.url;
+    } else if (msg.type === "notify") {
+      showBanner(msg.title + (msg.body ? ": " + msg.body : ""), msg.call);
+    } else if (msg.type === "window" && msg.popup) {
+      showBanner("Showing the call window", true);
     }
   };
+
+  var banner = document.createElement("div");
+  banner.style.cssText = "position:fixed;left:50%;top:60px;width:640px;margin-left:-320px;padding:16px 20px;" +
+    "border-radius:12px;font-size:20px;font-weight:700;text-align:center;display:none;z-index:50";
+  document.body.appendChild(banner);
+  var bannerTimer = null;
+
+  function showBanner(text, isCall) {
+    banner.textContent = text;
+    banner.style.background = isCall ? "#1f9d55" : "#2c3b53";
+    banner.style.display = "block";
+    if (bannerTimer) { clearTimeout(bannerTimer); }
+    bannerTimer = setTimeout(function () { banner.style.display = "none"; }, isCall ? 15000 : 6000);
+  }
+  banner.onclick = function () { banner.style.display = "none"; };
 
   function sendEvent(obj) {
     if (ws && ws.readyState === 1) {
