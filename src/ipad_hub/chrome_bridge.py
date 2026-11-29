@@ -177,6 +177,29 @@ RESTART_FALLBACK_URL = "https://www.google.com"
 HANG_CHECK_SECONDS = 5.0
 
 
+WINDOW_TYPES = ("page",)
+
+
+def split_windows(targets: list[dict[str, Any]], port: int) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """Split Target.getTargets into the main page (the first one opened by nobody) and every other window."""
+    main: dict[str, Any] | None = None
+    popups: list[dict[str, Any]] = []
+    for info in targets:
+        if info.get("type") not in WINDOW_TYPES:
+            continue
+        window = {
+            "id": info["targetId"],
+            "title": info.get("title", ""),
+            "url": info.get("url", ""),
+            "webSocketDebuggerUrl": f"ws://127.0.0.1:{port}/devtools/page/{info['targetId']}",
+        }
+        if main is None and not info.get("openerId"):
+            main = window
+        else:
+            popups.append(window)
+    return main, popups
+
+
 def restart_url(url: Any) -> str:
     """The page a restarted tab opens: the iPad's current web page, never a script or local URL."""
     text = str(url or "")
@@ -241,29 +264,17 @@ class FrameGate:
         return frame
 
 
-class WindowPicker:
-    """Pick which Chrome window the iPad sees: the newest window opened since connecting (a WhatsApp call
-    window), else the main page. Windows left over from before are ignored, and the iPad can pin the main page."""
+def pick_window(
+    mode: str, main: dict[str, Any] | None, popups: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    """The chats socket always shows the main page; the call socket shows the newest other window."""
+    if mode != "call":
+        return main
+    return popups[-1] if popups else None
 
-    def __init__(self, main_id: str, existing_ids: list[str]) -> None:
-        self.main_id = main_id
-        self.ignored = set(existing_ids) - {main_id}
-        self.seen: list[str] = []
-        self.prefer_main = False
 
-    def choose(self, pages: list[dict[str, Any]]) -> dict[str, Any] | None:
-        by_id = {p.get("id"): p for p in pages}
-        for pid in by_id:
-            if pid not in self.seen and pid != self.main_id and pid not in self.ignored:
-                self.seen.append(pid)
-        popups = [pid for pid in self.seen if pid in by_id]
-        if popups and not self.prefer_main:
-            return by_id[popups[-1]]
-        return by_id.get(self.main_id)
-
-    def has_popup(self, pages: list[dict[str, Any]]) -> bool:
-        ids = {p.get("id") for p in pages}
-        return any(pid in ids for pid in self.seen)
+def keep_awake_ids(shown_id: str, main: dict[str, Any] | None, popups: list[dict[str, Any]]) -> list[str]:
+    return [w["id"] for w in ([main] if main else []) + popups if w["id"] != shown_id]
 
 
 def notification_event(params: dict[str, Any]) -> dict[str, Any] | None:
@@ -289,6 +300,8 @@ class ChromeSessionManager:
         self.user_data_dir = user_data_dir
         self._proc: asyncio.subprocess.Process | None = None
         self._lock = asyncio.Lock()
+        self._main_id = ""
+        self._opened: list[str] = []
 
     async def ensure_started(self) -> str:
         """Start Chrome if needed and return the first page target WebSocket URL."""
@@ -306,18 +319,36 @@ class ChromeSessionManager:
                     env=chrome_media_env(),
                 )
 
-            base = f"http://127.0.0.1:{self.cdp_port}"
-            async with aiohttp.ClientSession() as session:
-                for _ in range(40):
-                    try:
-                        async with session.get(f"{base}/json/list", timeout=1.0) as resp:
-                            targets = await resp.json()
-                            for tgt in targets:
-                                if tgt.get("type") == "page" and tgt.get("webSocketDebuggerUrl"):
-                                    return str(tgt["webSocketDebuggerUrl"])
-                    except Exception:
-                        await asyncio.sleep(0.15)
+            for _ in range(40):
+                main, _popups = await self.windows()
+                if main:
+                    return str(main["webSocketDebuggerUrl"])
+                await asyncio.sleep(0.15)
             raise RuntimeError("Timed out waiting for Chrome DevTools target")
+
+    async def windows(self) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        """The main page and the other windows in opening order, as Chrome has them now."""
+        try:
+            async with aiohttp.ClientSession() as session:
+                base = f"http://127.0.0.1:{self.cdp_port}"
+                async with session.get(f"{base}/json/version", timeout=2.0) as resp:
+                    browser_ws = (await resp.json())["webSocketDebuggerUrl"]
+                async with asyncio.timeout(3.0):
+                    async with session.ws_connect(browser_ws, max_msg_size=16 * 1024 * 1024) as bws:
+                        await bws.send_json({"id": 1, "method": "Target.getTargets"})
+                        reply = await bws.receive_json()
+            main, popups = split_windows(reply["result"]["targetInfos"], self.cdp_port)
+        except Exception:
+            return None, []
+        # Keep the page already known as main, and list the rest oldest first: a window opened with
+        # noopener has no openerId, and Chrome promises no order.
+        found = ([main] if main else []) + popups
+        by_id = {w["id"]: w for w in found}
+        if self._main_id not in by_id:
+            self._main_id = main["id"] if main else ""
+        others = [w["id"] for w in found if w["id"] != self._main_id]
+        self._opened = [i for i in self._opened if i in others] + [i for i in others if i not in self._opened]
+        return by_id.get(self._main_id), [by_id[i] for i in self._opened]
 
     async def grant_whatsapp_permissions(self) -> None:
         """Real notification permission, so WhatsApp stops asking and sends call/message notifications."""
@@ -342,7 +373,7 @@ class ChromeSessionManager:
         """Replace every page with a fresh one at url. Chrome's browser side does this even when a page is hung."""
         base = f"http://127.0.0.1:{self.cdp_port}"
         async with aiohttp.ClientSession() as session:
-            # Not list_pages(): Chrome leaves out the debugger URL of a page someone is attached to.
+            # Every page target: Chrome leaves out the debugger URL of a page someone is attached to.
             async with session.get(f"{base}/json/list", timeout=2.0) as resp:
                 pages = [t for t in await resp.json() if t.get("type") == "page"]
             async with session.get(f"{base}/json/version", timeout=2.0) as resp:
@@ -357,16 +388,6 @@ class ChromeSessionManager:
                             if msg.type == WSMsgType.TEXT and json.loads(msg.data).get("id") == msg_id:
                                 break
 
-    async def list_pages(self) -> list[dict[str, Any]]:
-        """Page targets with a debugger URL, newest first as Chrome reports them."""
-        try:
-            async with aiohttp.ClientSession() as session:
-                async with session.get(f"http://127.0.0.1:{self.cdp_port}/json/list", timeout=2.0) as resp:
-                    targets = await resp.json()
-        except Exception:
-            return []
-        return [t for t in targets if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
-
     async def stop(self) -> None:
         if self._proc and self._proc.returncode is None:
             self._proc.terminate()
@@ -377,7 +398,7 @@ class ChromeSessionManager:
         self._proc = None
 
 
-def _chrome_shell_html(initial_url: str, title: str, with_media: bool = False) -> str:
+def _chrome_shell_html(initial_url: str, title: str, with_media: bool = False, window_mode: str = "main") -> str:
     media_controls = (
         "<div class='ipad-topbar'>"
         "<button class='ipad-btn ipad-btn-success' id='mediaBtn' type='button'>Start iPad audio</button>"
@@ -399,13 +420,18 @@ def _chrome_shell_html(initial_url: str, title: str, with_media: bool = False) -
     ) if with_media else ""
     media_audio = "<audio id='callAudio' autoplay playsinline></audio>" if with_media else ""
     media_script = "<script src='/static/camera.js'></script><script src='/static/media.js'></script>" if with_media else ""
-    return (
-        page_head(title, zoomable=False, body_class="ipad-app")
-        + pull_bar(
-            "Browser controls",
+    restart = "<button class='ipad-btn ipad-btn-danger' id='restartBtn' type='button' data-pull-close>Restart</button>"
+    hub = "<a class='ipad-btn ipad-btn-secondary' href='/'>&#8249; Hub</a>"
+    if window_mode == "call":
+        controls = (
+            "<div class='ipad-topbar'>" + hub +
+            "<button class='ipad-btn' id='chatsBtn' type='button'>Back to chats</button>" + restart + "</div>"
+        )
+    else:
+        window_label = "Open call" if with_media else "New window"
+        controls = (
             "<div class='ipad-topbar'>"
-            "<div class='ipad-group'>"
-            "<a class='ipad-btn ipad-btn-secondary' href='/'>&#8249; Hub</a>"
+            "<div class='ipad-group'>" + hub +
             "<button class='ipad-btn ipad-btn-secondary ipad-btn-icon' id='backBtn' type='button' "
             "aria-label='Back'>&larr;</button>"
             "</div>"
@@ -415,18 +441,20 @@ def _chrome_shell_html(initial_url: str, title: str, with_media: bool = False) -
             "<button class='ipad-btn' id='goBtn' type='button' data-pull-close>Go</button>"
             "<button class='ipad-btn ipad-btn-secondary' id='waBtn' type='button' data-pull-close>WhatsApp</button>"
             "<button class='ipad-btn ipad-btn-secondary' id='kbdBtn' type='button' data-pull-close>Keyboard</button>"
-            "<button class='ipad-btn ipad-btn-danger' id='restartBtn' type='button' data-pull-close>Restart</button>"
+            + restart +
             "<button class='ipad-btn ipad-btn-success' id='winBtn' type='button' style='display:none'>"
-            "Show call</button>"
-            "</div></div>",
-            media_controls,
+            f"{window_label}</button>"
+            "</div></div>"
         )
+    return (
+        page_head(title, zoomable=False, body_class="ipad-app")
+        + pull_bar("Browser controls", controls, media_controls)
         + media_audio
         + "<div class='ipad-stage ipad-stage-center' id='chromeStage'>"
         "<canvas id='chromeCanvas' class='ipad-canvas' width='1024' height='768'></canvas>"
         "<input id='kbdProxy' class='ipad-offscreen' autocomplete='off' autocorrect='off' autocapitalize='off'>"
         "</div>"
-        f"<script>window.IPAD_CHROME_INITIAL = {initial_url!r};</script>"
+        f"<script>window.IPAD_CHROME_INITIAL = {initial_url!r}; window.IPAD_CHROME_WINDOW = {window_mode!r};</script>"
         "<script src='/static/chrome.js'></script>"
         f"{media_script}"
         "</body></html>"
@@ -457,20 +485,25 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
             content_type="text/html",
         )
 
+    async def handle_whatsapp_call(_request: web.Request) -> web.Response:
+        return web.Response(
+            text=_chrome_shell_html("", "WhatsApp Call", with_media=True, window_mode="call"),
+            content_type="text/html",
+        )
+
     async def handle_ws_chrome(request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=25.0, max_msg_size=8 * 1024 * 1024)
         await ws.prepare(request)
 
         try:
-            main_ws_url = await mgr.ensure_started()
+            await mgr.ensure_started()
         except Exception as exc:
             await ws.send_json({"type": "error", "message": str(exc)})
             await ws.close()
             return ws
 
         await mgr.grant_whatsapp_permissions()
-        main_id = main_ws_url.rsplit("/", 1)[-1]
-        picker = WindowPicker(main_id, [p["id"] for p in await mgr.list_pages()])
+        mode = "call" if request.query.get("window") == "call" else "main"
         initial = request.query.get("initial", "")
         current: dict[str, Any] = {"cdp": None}
         view = list(DEFAULT_VIEWPORT)
@@ -520,9 +553,6 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
                     continue
                 if cdp_ws is None or cdp_ws.closed:
                     continue
-                if ev.get("action") == "switchWindow":
-                    picker.prefer_main = not picker.prefer_main
-                    continue
                 if ev.get("action") == "frameAck":
                     await send_frame(gate.ack(time.monotonic()))
                     continue
@@ -555,21 +585,59 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
                     if event:
                         await ws.send_json(event)
 
-        async def wait_for_switch(target_id: str) -> None:
-            if target_id == main_id:
-                await poll_for_switch(target_id)
+        announced: tuple[str, bool] | None = None
+
+        async def announce(target: dict[str, Any] | None, popups: list[dict[str, Any]]) -> None:
+            nonlocal announced
+            state = (target["id"] if target else "", bool(popups))
+            if state == announced or ws.closed:
                 return
-            # While a call window is shown, keep WhatsApp's main page awake: it drives the call window.
+            announced = state
+            await ws.send_json(
+                {
+                    "type": "window",
+                    "mode": mode,
+                    "showing": target is not None,
+                    "hasPopup": bool(popups),
+                    "title": target.get("title", "") if target else "",
+                }
+            )
+
+        async def watch_windows(target_id: str) -> None:
+            """Return when this socket should show another window. Meanwhile keep the windows it does not
+            show awake: WhatsApp's main page drives the call window, and a frozen page leaves it blank."""
+            awake: dict[str, aiohttp.ClientWebSocketResponse] = {}
             async with aiohttp.ClientSession() as keep_session:
-                async with keep_session.ws_connect(main_ws_url, max_msg_size=16 * 1024 * 1024) as main_cdp:
-                    await send_cmd(main_cdp, "Emulation.setFocusEmulationEnabled", {"enabled": True})
-                    poll = asyncio.create_task(poll_for_switch(target_id))
-                    try:
-                        while not poll.done():
-                            await send_cmd(main_cdp, "Page.setWebLifecycleState", {"state": "active"})
-                            await asyncio.wait({poll}, timeout=2.0)
-                    finally:
-                        poll.cancel()
+                try:
+                    woken_at = 0.0
+                    while True:
+                        main, popups = await mgr.windows()
+                        target = pick_window(mode, main, popups)
+                        await announce(target, popups)
+                        if target is None or target["id"] != target_id:
+                            return
+                        if time.monotonic() - woken_at >= 2.0:
+                            woken_at = time.monotonic()
+                            others = keep_awake_ids(target_id, main, popups)
+                            for window in ([main] if main else []) + popups:
+                                wid = window["id"]
+                                if wid not in others:
+                                    continue
+                                try:
+                                    if wid not in awake or awake[wid].closed:
+                                        awake[wid] = await keep_session.ws_connect(
+                                            window["webSocketDebuggerUrl"], max_msg_size=16 * 1024 * 1024
+                                        )
+                                        await send_cmd(
+                                            awake[wid], "Emulation.setFocusEmulationEnabled", {"enabled": True}
+                                        )
+                                    await send_cmd(awake[wid], "Page.setWebLifecycleState", {"state": "active"})
+                                except (aiohttp.ClientError, ConnectionError):
+                                    awake.pop(wid, None)
+                        await asyncio.sleep(0.5)
+                finally:
+                    for sock in awake.values():
+                        await sock.close()
 
         async def watch_hang(page_ws_url: str) -> None:
             watch = HangWatch()
@@ -578,52 +646,49 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
                 if watch.note(await page_responds(page_ws_url)) and not ws.closed:
                     await ws.send_json({"type": "hung"})
 
-        async def poll_for_switch(target_id: str) -> None:
-            while True:
-                await asyncio.sleep(0.5)
-                target = picker.choose(await mgr.list_pages())
-                if target is None or target["id"] != target_id:
-                    return
+        async def show(session: aiohttp.ClientSession, target: dict[str, Any]) -> None:
+            nonlocal initial
+            async with session.ws_connect(target["webSocketDebuggerUrl"], max_msg_size=16 * 1024 * 1024) as cdp_ws:
+                await send_cmd(cdp_ws, "Page.enable")
+                await send_cmd(cdp_ws, "Emulation.setFocusEmulationEnabled", {"enabled": True})
+                if mode == "main":
+                    await send_cmd(cdp_ws, "Runtime.enable")
+                    await send_cmd(cdp_ws, "Runtime.addBinding", {"name": NOTIFY_BINDING})
+                    await send_cmd(cdp_ws, "Page.addScriptToEvaluateOnNewDocument", {"source": NOTIFY_HOOK_JS})
+                    await send_cmd(cdp_ws, "Runtime.evaluate", {"expression": NOTIFY_HOOK_JS})
+                    # Reloading a page already there would end a call in progress.
+                    if initial and not target.get("url", "").startswith(initial):
+                        await send_cmd(cdp_ws, "Page.navigate", {"url": initial})
+                    initial = ""
+                await apply_view(cdp_ws)
+                current["cdp"] = cdp_ws
+                relay = asyncio.create_task(cdp_to_ipad(cdp_ws))
+                watcher = asyncio.create_task(watch_windows(target["id"]))
+                hang = asyncio.create_task(watch_hang(target["webSocketDebuggerUrl"]))
+                try:
+                    await asyncio.wait({reader, relay, watcher}, return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    current["cdp"] = None
+                    relay.cancel()
+                    watcher.cancel()
+                    hang.cancel()
 
         reader = asyncio.create_task(ipad_to_cdp())
         try:
             async with aiohttp.ClientSession() as session:
                 while not reader.done():
-                    pages = await mgr.list_pages()
-                    target = picker.choose(pages)
-                    if target is None:
+                    main, popups = await mgr.windows()
+                    target = pick_window(mode, main, popups)
+                    if target is None and mode == "main":
                         break
-                    is_popup = target["id"] != main_id
-                    await ws.send_json(
-                        {
-                            "type": "window",
-                            "popup": is_popup,
-                            "hasPopup": picker.has_popup(pages),
-                            "title": target.get("title", ""),
-                        }
-                    )
-                    async with session.ws_connect(
-                        target["webSocketDebuggerUrl"], max_msg_size=16 * 1024 * 1024
-                    ) as cdp_ws:
-                        await send_cmd(cdp_ws, "Page.enable")
-                        if not is_popup:
-                            await send_cmd(cdp_ws, "Runtime.enable")
-                            await send_cmd(cdp_ws, "Runtime.addBinding", {"name": NOTIFY_BINDING})
-                            await send_cmd(cdp_ws, "Page.addScriptToEvaluateOnNewDocument", {"source": NOTIFY_HOOK_JS})
-                            await send_cmd(cdp_ws, "Runtime.evaluate", {"expression": NOTIFY_HOOK_JS})
-                            if initial:
-                                await send_cmd(cdp_ws, "Page.navigate", {"url": initial})
-                                initial = ""
-                        await apply_view(cdp_ws)
-                        current["cdp"] = cdp_ws
-                        relay = asyncio.create_task(cdp_to_ipad(cdp_ws))
-                        watcher = asyncio.create_task(wait_for_switch(target["id"]))
-                        hang = asyncio.create_task(watch_hang(target["webSocketDebuggerUrl"]))
-                        await asyncio.wait({reader, relay, watcher}, return_when=asyncio.FIRST_COMPLETED)
-                        current["cdp"] = None
-                        relay.cancel()
-                        watcher.cancel()
-                        hang.cancel()
+                    await announce(target, popups)
+                    if target is not None:
+                        try:
+                            await show(session, target)
+                            continue
+                        except aiohttp.ClientError:
+                            pass  # the window closed between listing it and attaching
+                    await asyncio.wait({reader}, timeout=0.5)
         finally:
             reader.cancel()
 
@@ -631,4 +696,5 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
 
     app.router.add_get("/chrome", handle_chrome)
     app.router.add_get("/whatsapp", handle_whatsapp)
+    app.router.add_get("/whatsapp/call", handle_whatsapp_call)
     app.router.add_get("/ws/chrome", handle_ws_chrome)

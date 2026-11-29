@@ -112,3 +112,82 @@ def test_chrome_hung_message_offers_restart_from_the_banner():
     assert out["opened"] is True
     assert "not responding" in out["banner"]
     assert out["sent"] == ["restartTab"]
+
+
+CALL_TAB_STUBS = """
+var timers = []; var setTimeout = function (f) { timers.push(f); return timers.length; };
+var clearTimeout = function () {};
+var opened = []; window.open = function (u, n) { opened.push([u, n]); return {}; };
+var closed = 0; window.close = function () { closed++; };
+var urls = []; WebSocket = function (u) { urls.push(u); window.lastWs = this; this.readyState = 1;
+                                          this.send = function (m) { sent.push(JSON.parse(m)); }; };
+var state = { type: "window", mode: "main", showing: true, hasPopup: true, title: "" };
+function feed(msg) { window.lastWs.onmessage({ data: JSON.stringify(msg) }); }
+"""
+CALL_PAGE = """
+window.IPAD_CHROME_WINDOW = "call";
+var get = document.getElementById;
+var gone = { urlInput: 1, goBtn: 1, backBtn: 1, waBtn: 1, kbdBtn: 1, winBtn: 1 };
+document.getElementById = function (id) { return gone[id] ? null : get(id); };
+"""
+
+
+def test_open_call_tab_reuses_named_tab():
+    out = run_js(CALL_TAB_STUBS + CHROME_JS, """
+      feed(state);
+      var banner = document.body.children[0];
+      out.text = banner.textContent;
+      banner.onclick(); els.winBtn.onclick();
+      out.opened = opened; out.shown = els.winBtn.style.display;
+      feed({ type: "window", mode: "main", showing: true, hasPopup: false, title: "" });
+      out.gone = els.winBtn.style.display; out.banner = banner.style.display;
+    """)
+    assert out["text"] == "Call window opened. Tap to open it."
+    assert out["opened"] == [["/whatsapp/call", "ipadhub-call"]] * 2
+    assert out["shown"] == "" and out["gone"] == "none" and out["banner"] == "none"
+
+
+def test_call_tab_uses_call_socket_waits_and_goes_back_to_chats():
+    out = run_js(CALL_TAB_STUBS + CALL_PAGE + CHROME_JS, """
+      var banner = document.body.children[0];
+      feed({ type: "window", mode: "call", showing: false, hasPopup: false, title: "" });
+      out.url = urls[0]; out.waiting = banner.textContent;
+      feed({ type: "window", mode: "call", showing: true, hasPopup: true, title: "Call" });
+      out.hidden = banner.style.display;
+      feed({ type: "url", url: "https://web.whatsapp.com/call" });
+      els.restartBtn.onclick();
+      out.restart = sent[sent.length - 1];
+      els.chatsBtn.onclick(); out.closed = closed;
+      timers[timers.length - 1](); out.href = window.location.href;
+    """)
+    assert out["url"].endswith("/ws/chrome?window=call")
+    assert out["waiting"].startswith("Waiting for the call window")
+    assert out["hidden"] == "none"
+    assert out["restart"] == {"action": "restartTab", "url": "https://web.whatsapp.com"}
+    assert out["closed"] == 1 and out["href"] == "/whatsapp"
+
+
+def test_dropped_tab_reconnects_when_visible_without_renavigating():
+    stubs = CALL_TAB_STUBS + """
+      var onVisible = null;
+      document.addEventListener = function (t, fn) { if (t === "visibilitychange") { onVisible = fn; } };
+      window.IPAD_CHROME_INITIAL = "https://web.whatsapp.com";
+    """
+    out = run_js(stubs + CHROME_JS, """
+      document.hidden = true;
+      window.lastWs.onclose();
+      while (timers.length) { timers.shift()(); }
+      out.whileHidden = urls.length;
+      document.hidden = false;
+      onVisible();
+      out.urls = urls;
+      onVisible();
+      out.count = urls.length;
+      window.lastWs.onclose();
+      while (timers.length) { timers.shift()(); }
+      out.again = urls.length;
+    """)
+    assert out["whileHidden"] == 1
+    assert out["urls"][0].endswith("?initial=https%3A%2F%2Fweb.whatsapp.com")
+    assert out["urls"][1].endswith("/ws/chrome")
+    assert out["count"] == 2 and out["again"] == 3
