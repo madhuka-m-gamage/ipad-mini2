@@ -32,11 +32,17 @@ async def test_chrome_and_whatsapp_routes_render_shell(aiohttp_client, tmp_path:
 
     chrome_resp = await client.get("/chrome")
     assert chrome_resp.status == 200
-    assert "/static/chrome.js" in await chrome_resp.text()
+    chrome_html = await chrome_resp.text()
+    assert "/static/chrome.js" in chrome_html
+    assert "pullBar" in chrome_html and "mediaBtn" not in chrome_html
 
     wa_resp = await client.get("/whatsapp")
     assert wa_resp.status == 200
-    assert "web.whatsapp.com" in await wa_resp.text()
+    wa_html = await wa_resp.text()
+    assert "web.whatsapp.com" in wa_html
+    assert "id='pullBar'" in wa_html
+    assert wa_html.index("pullBar") < wa_html.index("mediaBtn") < wa_html.index("chromeStage")
+    assert wa_html.index("callAudio") > wa_html.index("pullTab")
 
 
 def test_window_picker_follows_new_windows_ignores_old_and_can_pin_main():

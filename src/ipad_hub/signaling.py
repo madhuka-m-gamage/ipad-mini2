@@ -9,7 +9,7 @@ from pathlib import Path
 from aiohttp import WSMsgType, web
 
 from ipad_hub.config import HubConfig
-from ipad_hub.pages import page_head
+from ipad_hub.pages import page_head, pull_bar
 
 ROOMS_KEY = web.AppKey("call_rooms", dict[str, list[web.WebSocketResponse]])
 STATIC_DIR = Path(__file__).parent / "static"
@@ -44,21 +44,24 @@ def _call_html(room_id: str, share_base: str, can_create: bool) -> str:
     hub_link = "<a class='ipad-btn ipad-btn-secondary' href='/'>&#8249; Hub</a>" if can_create else ""
     return (
         page_head("Video Call", zoomable=False, body_class="ipad-app")
-        + "<div class='ipad-topbar'>"
-        f"{hub_link}"
-        "<span class='ipad-title'>Video Call</span>"
-        "<input id='shareUrlBox' class='ipad-input ipad-fill' readonly aria-label='Call link'>"
-        "<div class='ipad-group'>"
-        "<button class='ipad-btn' id='copyBtn' type='button'>Copy link</button>"
-        f"{new_link}"
-        "</div></div>"
-        "<div class='ipad-stage ipad-stage-center'>"
+        + pull_bar(
+            "Call controls",
+            "<div class='ipad-topbar'>"
+            f"{hub_link}"
+            "<span class='ipad-title'>Video Call</span>"
+            "<input id='shareUrlBox' class='ipad-input ipad-fill' readonly aria-label='Call link'>"
+            "<div class='ipad-group'>"
+            "<button class='ipad-btn' id='copyBtn' type='button'>Copy link</button>"
+            f"{new_link}"
+            "</div></div>",
+        )
+        + "<div class='ipad-stage ipad-stage-center' id='callStage'>"
         "<video id='remoteVideo' class='ipad-remote' autoplay playsinline webkit-playsinline></video>"
         "<video id='localVideo' class='ipad-local' autoplay muted playsinline webkit-playsinline></video>"
-        "<div id='callStatus' class='ipad-pill' role='status'>Connecting room...</div>"
+        "<div id='callStatus' class='ipad-pill ipad-fade' role='status'>Connecting room...</div>"
         "<button class='ipad-btn ipad-btn-big ipad-center' id='playBtn' type='button' style='display:none'>"
         "Tap to hear</button>"
-        "<div class='ipad-callbar'>"
+        "<div class='ipad-callbar ipad-fade'>"
         "<button class='ipad-btn ipad-btn-secondary ipad-btn-big' id='flipBtn' type='button'>Camera: Front</button>"
         "<button class='ipad-btn ipad-btn-secondary ipad-btn-big' id='muteBtn' type='button'>Mute</button>"
         "<button class='ipad-btn ipad-btn-danger ipad-btn-big' id='hangupBtn' type='button'>Reset</button>"

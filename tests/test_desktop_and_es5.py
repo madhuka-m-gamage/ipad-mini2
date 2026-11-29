@@ -1,7 +1,11 @@
+import asyncio
 import re
 from pathlib import Path
+from types import SimpleNamespace
+
+from ipad_hub.chrome_bridge import FrameGate
 from ipad_hub.config import HubConfig
-from ipad_hub.desktop_bridge import extract_jpeg_frames, normalize_pointer_coords
+from ipad_hub.desktop_bridge import _pump_frames, extract_jpeg_frames, normalize_pointer_coords
 from ipad_hub.server import create_https_hub_app
 
 FORBIDDEN_POST_ES5 = re.compile(r"(\?\.|\?\?|\bglobalThis\b|\breplaceAll\s*\()")
@@ -36,4 +40,44 @@ async def test_desktop_page_renders_shell(aiohttp_client, tmp_path: Path):
     client = await aiohttp_client(app)
     resp = await client.get("/desktop")
     assert resp.status == 200
-    assert "/static/desktop.js" in await resp.text()
+    html = await resp.text()
+    assert "/static/desktop.js" in html
+    assert "id='pullBar'" in html and html.index("connectBtn") < html.index("deskStage")
+
+
+async def test_pump_frames_sends_binary_newest_frame_through_gate(monkeypatch):
+    class FakeStdout:
+        def __init__(self):
+            self.chunks = [b"\xff\xd8A\xff\xd9\xff\xd8B\xff\xd9", b""]
+
+        async def read(self, _n):
+            return self.chunks.pop(0)
+
+    class FakeProc:
+        stdout = FakeStdout()
+        returncode = 0
+
+        async def wait(self):
+            return 0
+
+    async def fake_exec(*_args, **_kwargs):
+        return FakeProc()
+
+    class FakeWs:
+        closed = False
+
+        def __init__(self):
+            self.sent_bytes, self.sent_json = [], []
+
+        async def send_bytes(self, data, compress=None):
+            self.sent_bytes.append((data, compress))
+
+        async def send_json(self, data):
+            self.sent_json.append(data)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    bridge = SimpleNamespace(pw_fd=3, node_id=1)
+    ws = FakeWs()
+    await _pump_frames(bridge, ws, FrameGate())
+    assert ws.sent_bytes == [(b"\xff\xd8B\xff\xd9", 0)]
+    assert ws.sent_json == []

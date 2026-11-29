@@ -238,12 +238,12 @@ class WaylandDesktopBridge:
 
 # --- HTTP routes and WebSocket frame streaming ---
 
-import base64
 import json
 import os
 from aiohttp import WSMsgType, web
 
-from ipad_hub.pages import page_head
+from ipad_hub.chrome_bridge import FrameGate
+from ipad_hub.pages import page_head, pull_bar
 
 BRIDGE_KEY = web.AppKey("desktop_bridge", WaylandDesktopBridge)
 
@@ -251,17 +251,20 @@ BRIDGE_KEY = web.AppKey("desktop_bridge", WaylandDesktopBridge)
 def _desktop_html() -> str:
     return (
         page_head("Antigravity Remote", zoomable=False, body_class="ipad-app")
-        + "<div class='ipad-topbar'>"
-        "<a class='ipad-btn ipad-btn-secondary' href='/'>&#8249; Hub</a>"
-        "<span class='ipad-title'>Antigravity Remote</span>"
-        "<span class='ipad-spacer'></span>"
-        "<div class='ipad-group'>"
-        "<button class='ipad-btn' id='connectBtn' type='button'>Connect</button>"
-        "<button class='ipad-btn ipad-btn-secondary' id='modeBtn' type='button'>Left click</button>"
-        "<button class='ipad-btn ipad-btn-secondary' id='fitBtn' type='button'>Fit</button>"
-        "<button class='ipad-btn ipad-btn-secondary' id='kbdBtn' type='button'>Keyboard</button>"
-        "</div></div>"
-        "<div class='ipad-stage' id='deskStage' style='overflow:auto;-webkit-overflow-scrolling:touch'>"
+        + pull_bar(
+            "Desktop controls",
+            "<div class='ipad-topbar'>"
+            "<a class='ipad-btn ipad-btn-secondary' href='/'>&#8249; Hub</a>"
+            "<span class='ipad-title'>Antigravity Remote</span>"
+            "<span class='ipad-spacer'></span>"
+            "<div class='ipad-group'>"
+            "<button class='ipad-btn' id='connectBtn' type='button'>Connect</button>"
+            "<button class='ipad-btn ipad-btn-secondary' id='modeBtn' type='button'>Left click</button>"
+            "<button class='ipad-btn ipad-btn-secondary' id='fitBtn' type='button'>Fit</button>"
+            "<button class='ipad-btn ipad-btn-secondary' id='kbdBtn' type='button' data-pull-close>Keyboard</button>"
+            "</div></div>",
+        )
+        + "<div class='ipad-stage' id='deskStage' style='overflow:auto;-webkit-overflow-scrolling:touch'>"
         "<canvas id='deskCanvas' class='ipad-canvas' width='1280' height='720' style='margin:0 auto'></canvas>"
         "<div id='deskStatus' class='ipad-pill' role='status'>"
         "Tap Connect, then approve the share dialog on the laptop.</div>"
@@ -270,7 +273,7 @@ def _desktop_html() -> str:
     )
 
 
-async def _pump_frames(bridge: WaylandDesktopBridge, ws: web.WebSocketResponse) -> None:
+async def _pump_frames(bridge: WaylandDesktopBridge, ws: web.WebSocketResponse, gate: FrameGate) -> None:
     """Run GStreamer on the PipeWire stream and forward the newest JPEG frames."""
     fd = bridge.pw_fd
     if fd is None:
@@ -293,9 +296,9 @@ async def _pump_frames(bridge: WaylandDesktopBridge, ws: web.WebSocketResponse) 
                 break
             buf.extend(chunk)
             frames = extract_jpeg_frames(buf)
-            if frames:
-                data = base64.b64encode(frames[-1]).decode("ascii")
-                await ws.send_json({"type": "frame", "data": data})
+            frame = gate.offer(frames[-1], time.monotonic()) if frames else None
+            if frame is not None:
+                await ws.send_bytes(frame, compress=0)
     finally:
         if proc.returncode is None:
             proc.kill()
@@ -349,12 +352,19 @@ def register_desktop_routes(app: web.Application) -> None:
             await ws.send_json({"type": "status", "message": "Tap Connect"})
             await ws.close()
             return ws
-        pump = asyncio.create_task(_pump_frames(bridge, ws))
+        gate = FrameGate()
+        pump = asyncio.create_task(_pump_frames(bridge, ws, gate))
         try:
             async for msg in ws:
                 if msg.type == WSMsgType.TEXT:
                     try:
-                        await asyncio.to_thread(_apply_input, bridge, json.loads(msg.data))
+                        ev = json.loads(msg.data)
+                        if ev.get("action") == "frameAck":
+                            frame = gate.ack(time.monotonic())
+                            if frame is not None and not ws.closed:
+                                await ws.send_bytes(frame, compress=0)
+                            continue
+                        await asyncio.to_thread(_apply_input, bridge, ev)
                     except Exception:
                         continue
         finally:
