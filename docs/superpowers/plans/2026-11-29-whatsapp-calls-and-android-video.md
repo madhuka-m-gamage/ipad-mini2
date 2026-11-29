@@ -80,6 +80,19 @@ Prove the risky parts on this laptop before building on them:
 
 Result: a short "spike results" section added to this file in PR 2.
 
+#### Spike results (2026-11-29)
+
+- **WhatsApp Web shows "Voice call" and "Video call"** in the hub's headless Chrome 158 with the Linux user agent,
+  and the account is already linked. No user-agent change or headful Chrome is needed.
+- **Virtual audio works without root.** A tone played into `ipadhub_mic_feed` is recorded back from
+  `ipadhub_mic`. A headless Chrome started with `PULSE_SINK` / `PULSE_SOURCE` plays into the virtual speaker and
+  records from the virtual mic (seen in `pactl list sink-inputs` / `source-outputs`), and
+  `--use-fake-ui-for-media-stream` grants the mic with no prompt.
+- **`aiortc` 1.17 with PyAV 19** installs and imports on Python 3.14.
+- **Virtual camera: waiting on the owner.** `v4l2loopback` is installed but loading it needs `sudo`
+  (`scripts/setup_virtual_camera.sh`). With `exclusive_caps=1` Chrome only lists the camera while something
+  writes to it, so the hub keeps a placeholder frame flowing from startup.
+
 ### Phase 1 (PR 2): virtual devices and Chrome launch
 
 - New `src/ipad_hub/media_devices.py`: builds and runs the `pactl` commands that create and remove the virtual

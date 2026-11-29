@@ -10,6 +10,7 @@ import aiohttp
 from aiohttp import WSMsgType, web
 
 from ipad_hub.config import HubConfig
+from ipad_hub.media_devices import chrome_media_env
 
 CHROME_MGR_KEY = web.AppKey("chrome_manager", "ChromeSessionManager")
 DESKTOP_UA = (
@@ -33,6 +34,8 @@ def build_chrome_launch_args(
         "--no-first-run",
         "--no-default-browser-check",
         "--disable-dev-shm-usage",
+        "--use-fake-ui-for-media-stream",
+        "--autoplay-policy=no-user-gesture-required",
         "https://www.google.com",
     ]
 
@@ -143,6 +146,7 @@ class ChromeSessionManager:
                     *args,
                     stdout=asyncio.subprocess.DEVNULL,
                     stderr=asyncio.subprocess.DEVNULL,
+                    env=chrome_media_env(),
                 )
 
             base = f"http://127.0.0.1:{self.cdp_port}"

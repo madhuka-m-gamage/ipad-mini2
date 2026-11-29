@@ -13,6 +13,7 @@ from aiohttp import web
 from ipad_hub.certs import TlsBundle, ensure_tls_bundle
 from ipad_hub.config import HubConfig, detect_lan_ip
 from ipad_hub.device import inspect_usb_ipad
+from ipad_hub.media_devices import attach_media_lifecycle, register_media_device_routes
 from ipad_hub.profile import build_mobileconfig
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -124,6 +125,8 @@ def create_https_hub_app(config: HubConfig) -> web.Application:
     app.router.add_static("/static", STATIC_DIR)
 
     # Feature modules register routes automatically as implemented
+    register_media_device_routes(app)
+
     try:
         from ipad_hub.signaling import register_call_routes
         register_call_routes(app)
@@ -155,6 +158,7 @@ async def _serve_both(config: HubConfig) -> None:
     tls = ensure_tls_bundle(config.data_dir / "certs", [config.host_ip, "127.0.0.1"])
     http_app = create_http_bootstrap_app(config, tls)
     https_app = create_https_hub_app(config)
+    attach_media_lifecycle(https_app)
 
     ssl_ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
     ssl_ctx.load_cert_chain(certfile=str(tls.server_cert), keyfile=str(tls.server_key))
