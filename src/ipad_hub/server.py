@@ -16,6 +16,7 @@ from ipad_hub.device import inspect_usb_ipad
 from ipad_hub.media_bridge import register_media_bridge_routes
 from ipad_hub.media_devices import attach_media_lifecycle, register_media_device_routes
 from ipad_hub.profile import build_mobileconfig
+from ipad_hub.signaling import create_public_call_app
 
 STATIC_DIR = Path(__file__).parent / "static"
 APP_ROUTES = ("/chrome", "/whatsapp", "/call", "/youtube", "/desktop")
@@ -131,7 +132,7 @@ def create_https_hub_app(config: HubConfig) -> web.Application:
 
     try:
         from ipad_hub.signaling import register_call_routes
-        register_call_routes(app)
+        register_call_routes(app, config)
     except ImportError:
         pass
 
@@ -167,17 +168,23 @@ async def _serve_both(config: HubConfig) -> None:
 
     http_runner = web.AppRunner(http_app)
     https_runner = web.AppRunner(https_app)
+    public_runner = web.AppRunner(create_public_call_app(config))
     await http_runner.setup()
     await https_runner.setup()
+    await public_runner.setup()
 
     await web.TCPSite(http_runner, "0.0.0.0", config.http_port).start()
     await web.TCPSite(https_runner, "0.0.0.0", config.https_port, ssl_context=ssl_ctx).start()
+    await web.TCPSite(public_runner, "127.0.0.1", config.public_port).start()
 
     print(f"Setup URL (open in iPad Safari): {config.base_http_url}")
     print(f"HTTPS Hub URL:                   {config.base_https_url}")
+    if config.public_url:
+        print(f"Public call links:               {config.public_url}/call/<room>")
     try:
         await asyncio.Event().wait()
     finally:
+        await public_runner.cleanup()
         await https_runner.cleanup()
         await http_runner.cleanup()
 
@@ -189,6 +196,11 @@ def main() -> None:
     parser.add_argument("--https-port", type=int, default=8443)
     parser.add_argument("--cdp-port", type=int, default=9222)
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
+    parser.add_argument("--public-port", type=int, default=8090)
+    parser.add_argument("--public-url", default="", help="e.g. https://laptop.tailnet.ts.net")
+    parser.add_argument("--turn-url", default="")
+    parser.add_argument("--turn-user", default="")
+    parser.add_argument("--turn-pass", default="")
     args = parser.parse_args()
     cfg = HubConfig(
         host_ip=args.host_ip,
@@ -196,6 +208,11 @@ def main() -> None:
         https_port=args.https_port,
         cdp_port=args.cdp_port,
         data_dir=args.data_dir,
+        public_port=args.public_port,
+        public_url=args.public_url,
+        turn_url=args.turn_url,
+        turn_user=args.turn_user,
+        turn_pass=args.turn_pass,
     )
     asyncio.run(_serve_both(cfg))
 

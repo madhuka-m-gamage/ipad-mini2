@@ -15,4 +15,10 @@ else:
 print(f"Setup URL (open in iPad Safari): http://{detect_lan_ip()}:8080")
 PY
 
-exec .venv/bin/ipad-hub "$@"
+PUBLIC_ARGS=()
+if [[ " $* " != *" --public-url"* ]] && tailscale funnel status 2>/dev/null | grep -q "127.0.0.1:8090"; then
+  TS_NAME=$(tailscale status --json | python3 -c "import json,sys; print(json.load(sys.stdin)['Self']['DNSName'].rstrip('.'))")
+  PUBLIC_ARGS=(--public-url "https://$TS_NAME")
+fi
+
+exec .venv/bin/ipad-hub "${PUBLIC_ARGS[@]}" "$@"
