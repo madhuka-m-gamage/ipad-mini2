@@ -88,3 +88,26 @@ def test_frame_gate_keeps_one_in_flight_and_only_newest_pending():
     assert gate.ack(now=0.4) is None
     assert gate.offer(b"f4", now=0.5) == b"f4"
     assert gate.offer(b"f5", now=2.0) == b"f5"
+
+
+def test_frame_gate_ignores_the_late_ack_of_a_stalled_frame():
+    from ipad_hub.chrome_bridge import FrameGate
+
+    gate = FrameGate(stall_timeout=1.0)
+    assert gate.offer(b"f1", now=0.0) == b"f1"
+    assert gate.offer(b"f2", now=1.5) == b"f2"
+    assert gate.offer(b"f3", now=1.6) is None
+    assert gate.ack(now=1.7) is None  # late ack of f1: f2 is still in flight
+    assert gate.ack(now=1.8) == b"f3"
+
+
+def test_frame_gate_recovers_when_a_stalled_ack_never_arrives():
+    from ipad_hub.chrome_bridge import FrameGate
+
+    gate = FrameGate(stall_timeout=1.0)
+    gate.offer(b"f1", now=0.0)
+    gate.offer(b"f2", now=1.5)
+    assert gate.ack(now=1.6) is None  # f1's ack was lost, this one is f2's
+    assert gate.offer(b"f3", now=3.0) == b"f3"
+    assert gate.offer(b"f4", now=3.1) is None
+    assert gate.ack(now=3.2) == b"f4"

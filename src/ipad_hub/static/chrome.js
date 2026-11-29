@@ -137,6 +137,11 @@
     ev.preventDefault();
   }, false);
 
+  canvas.addEventListener("touchcancel", function () {
+    touchStart = null;
+    ripple.style.display = "none";
+  }, false);
+
   canvas.addEventListener("click", function (ev) {
     var pt = toCanvasCoords(ev.clientX, ev.clientY);
     sendEvent({ action: "tap", x: pt.x, y: pt.y });

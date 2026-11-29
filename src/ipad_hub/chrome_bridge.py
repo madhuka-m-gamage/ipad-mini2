@@ -166,9 +166,15 @@ class FrameGate:
         self.stall_timeout = stall_timeout
         self.pending: bytes | None = None
         self.sent_at: float | None = None
+        self._stale = False
+        self._skipped = False
 
     def offer(self, frame: bytes, now: float) -> bytes | None:
         if self.sent_at is None or now - self.sent_at > self.stall_timeout:
+            # After a stall the old frame's ack may still arrive; ignore it once. If the last ignored ack was
+            # followed by another stall, that ack was never coming, so do not ignore the next one.
+            self._stale = self.sent_at is not None and not self._skipped
+            self._skipped = False
             self.sent_at = now
             self.pending = None
             return frame
@@ -176,6 +182,10 @@ class FrameGate:
         return None
 
     def ack(self, now: float) -> bytes | None:
+        self._skipped = self._stale
+        if self._stale:
+            self._stale = False
+            return None
         frame, self.pending = self.pending, None
         self.sent_at = now if frame is not None else None
         return frame
