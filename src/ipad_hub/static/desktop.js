@@ -1,7 +1,6 @@
 /* ES5 Desktop remote viewer for iPad Mini 2 (iOS 12.5.8 Safari) */
 (function () {
   var canvas = document.getElementById("deskCanvas");
-  var ctx = canvas.getContext("2d");
   var statusEl = document.getElementById("deskStatus");
   var connectBtn = document.getElementById("connectBtn");
   var modeBtn = document.getElementById("modeBtn");
@@ -12,15 +11,10 @@
   var ws = null;
   var button = "left";
   var fit = true;
-  var img = new Image();
-
-  img.onload = function () {
-    if (canvas.width !== img.width || canvas.height !== img.height) {
-      canvas.width = img.width;
-      canvas.height = img.height;
-    }
-    ctx.drawImage(img, 0, 0);
-  };
+  var sink = window.IpadUI.frameSink(canvas);
+  var mover = window.IpadUI.coalesce(function (dx, dy, x, y) {
+    send({ action: "move", nx: x, ny: y });
+  });
 
   function setStatus(txt) {
     statusEl.style.display = txt ? "block" : "none";
@@ -42,12 +36,16 @@
   function openSocket() {
     var proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     ws = new WebSocket(proto + "//" + window.location.host + "/ws/desktop");
+    ws.binaryType = "blob";
     ws.onmessage = function (ev) {
-      var msg = JSON.parse(ev.data);
-      if (msg.type === "frame") {
+      if (typeof ev.data !== "string") {
+        send({ action: "frameAck" });
+        sink.push(ev.data);
         setStatus("");
-        img.src = "data:image/jpeg;base64," + msg.data;
-      } else if (msg.type === "status") {
+        return;
+      }
+      var msg = JSON.parse(ev.data);
+      if (msg.type === "status") {
         setStatus(msg.message);
       }
     };
@@ -141,7 +139,7 @@
         send({ action: "down", nx: sp.nx, ny: sp.ny, button: button });
         dragging = true;
       }
-      if (dragging) { send({ action: "move", nx: p.nx, ny: p.ny }); }
+      if (dragging) { mover.add(0, 0, p.nx, p.ny); }
     }
     ev.preventDefault();
   }, false);
@@ -150,6 +148,7 @@
     if (dragging) {
       var last = ev.changedTouches[0];
       var p = norm(last.clientX, last.clientY);
+      mover.flush();
       send({ action: "up", nx: p.nx, ny: p.ny, button: button });
     } else if (startPt && ev.touches.length === 0 && lastY === null) {
       var q = norm(startPt.x, startPt.y);
