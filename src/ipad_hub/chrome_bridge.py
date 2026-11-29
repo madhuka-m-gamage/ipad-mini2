@@ -373,7 +373,7 @@ class ChromeSessionManager:
         """Replace every page with a fresh one at url. Chrome's browser side does this even when a page is hung."""
         base = f"http://127.0.0.1:{self.cdp_port}"
         async with aiohttp.ClientSession() as session:
-            # Not list_pages(): Chrome leaves out the debugger URL of a page someone is attached to.
+            # Every page target: Chrome leaves out the debugger URL of a page someone is attached to.
             async with session.get(f"{base}/json/list", timeout=2.0) as resp:
                 pages = [t for t in await resp.json() if t.get("type") == "page"]
             async with session.get(f"{base}/json/version", timeout=2.0) as resp:
