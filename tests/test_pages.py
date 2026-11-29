@@ -53,3 +53,8 @@ def test_pull_tab_is_a_44px_target_and_panel_slides_with_transform():
     assert "height: 44px" in tab and "width: 64px" in tab
     panel = re.search(r"\.ipad-pull \{([^}]*)\}", HUB_CSS).group(1)
     assert "position: fixed" in panel and "translate3d(0, -100%, 0)" in panel
+
+
+def test_idle_call_controls_fade_and_ignore_touches():
+    idle = re.search(r"\.ipad-idle \.ipad-fade \{([^}]*)\}", HUB_CSS).group(1)
+    assert "opacity: 0" in idle and "pointer-events: none" in idle
