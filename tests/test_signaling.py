@@ -42,3 +42,58 @@ async def test_signaling_room_handles_peer_disconnect_and_rejoin(aiohttp_client,
         async with client.ws_connect("/ws/call/rejoin-room") as android_ws2:
             rejoin = await android_ws2.receive_json()
             assert rejoin["peers"] == 2
+
+
+async def test_lan_call_root_redirects_to_unguessable_room(aiohttp_client, tmp_path: Path):
+    app = create_https_hub_app(HubConfig(host_ip="127.0.0.1", data_dir=tmp_path))
+    client = await aiohttp_client(app)
+    resp = await client.get("/call", allow_redirects=False)
+    assert resp.status == 302
+    room = resp.headers["Location"].rsplit("/", 1)[1]
+    assert len(room) >= 12
+    bad = await client.get("/call/<script>")
+    assert bad.status == 404
+
+
+async def test_public_app_serves_only_call_pages(aiohttp_client, tmp_path: Path):
+    from ipad_hub.signaling import create_public_call_app
+
+    cfg = HubConfig(host_ip="127.0.0.1", data_dir=tmp_path, public_url="https://laptop.example.ts.net")
+    client = await aiohttp_client(create_public_call_app(cfg))
+    page = await client.get("/call/abcdEFGH1234")
+    assert page.status == 200
+    text = await page.text()
+    assert "https://laptop.example.ts.net" in text
+    assert "href='/'" not in text
+    assert (await client.get("/static/call.js")).status == 200
+    for path in (
+        "/", "/call", "/whatsapp", "/chrome", "/desktop", "/youtube",
+        "/ws/chrome", "/api/device", "/api/media/status", "/static/chrome.js", "/static/media.js",
+    ):
+        resp = await client.get(path, allow_redirects=False)
+        assert resp.status in (404, 405), path
+
+
+async def test_public_and_lan_apps_share_rooms(aiohttp_client, tmp_path: Path):
+    from ipad_hub.signaling import create_public_call_app
+
+    cfg = HubConfig(host_ip="127.0.0.1", data_dir=tmp_path)
+    lan = await aiohttp_client(create_https_hub_app(cfg))
+    public = await aiohttp_client(create_public_call_app(cfg))
+    async with lan.ws_connect("/ws/call/shared-room-1") as ipad_ws:
+        await ipad_ws.receive_json()
+        async with public.ws_connect("/ws/call/shared-room-1") as android_ws:
+            joined = await android_ws.receive_json()
+            assert joined["peers"] == 2
+            assert (await ipad_ws.receive_json())["type"] == "peer-joined"
+
+
+async def test_call_config_includes_turn_when_configured(aiohttp_client, tmp_path: Path):
+    cfg = HubConfig(
+        host_ip="127.0.0.1", data_dir=tmp_path, turn_url="turn:turn.example:3478",
+        turn_user="u", turn_pass="p",
+    )
+    client = await aiohttp_client(create_https_hub_app(cfg))
+    servers = (await (await client.get("/api/call/config")).json())["iceServers"]
+    assert servers[0]["urls"].startswith("stun:")
+    assert servers[1] == {"urls": "turn:turn.example:3478", "username": "u", "credential": "p"}
