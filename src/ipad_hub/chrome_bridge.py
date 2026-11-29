@@ -157,6 +157,40 @@ NOTIFY_HOOK_JS = (
     "window.Notification=H;})();"
 )
 CALL_WORDS = ("call", "calling", "ringing")
+RESTART_FALLBACK_URL = "https://www.google.com"
+HANG_CHECK_SECONDS = 5.0
+
+
+def restart_url(url: Any) -> str:
+    """The page a restarted tab opens: the iPad's current web page, never a script or local URL."""
+    text = str(url or "")
+    return text if text.startswith(("https://", "http://")) else RESTART_FALLBACK_URL
+
+
+async def page_responds(ws_url: str, timeout: float = 4.0) -> bool:
+    """True when the page's own thread can still run a trivial script; a hung page never answers."""
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with asyncio.timeout(timeout):
+                async with session.ws_connect(ws_url) as page:
+                    await page.send_json({"id": 1, "method": "Runtime.evaluate", "params": {"expression": "1"}})
+                    async for msg in page:
+                        if msg.type == WSMsgType.TEXT and json.loads(msg.data).get("id") == 1:
+                            return True
+    except Exception:
+        return False
+    return False
+
+
+class HangWatch:
+    """Report a hung page once, after two missed checks in a row, and again only after it has recovered."""
+
+    def __init__(self) -> None:
+        self.misses = 0
+
+    def note(self, ok: bool) -> bool:
+        self.misses = 0 if ok else self.misses + 1
+        return self.misses == 2
 
 
 class FrameGate:
@@ -288,6 +322,25 @@ class ChromeSessionManager:
         except Exception:
             pass
 
+    async def restart_tab(self, url: str) -> None:
+        """Replace every page with a fresh one at url. Chrome's browser side does this even when a page is hung."""
+        base = f"http://127.0.0.1:{self.cdp_port}"
+        async with aiohttp.ClientSession() as session:
+            # Not list_pages(): Chrome leaves out the debugger URL of a page someone is attached to.
+            async with session.get(f"{base}/json/list", timeout=2.0) as resp:
+                pages = [t for t in await resp.json() if t.get("type") == "page"]
+            async with session.get(f"{base}/json/version", timeout=2.0) as resp:
+                browser_ws = (await resp.json())["webSocketDebuggerUrl"]
+            async with session.ws_connect(browser_ws) as bws:
+                calls = [("Target.createTarget", {"url": url})]
+                calls += [("Target.closeTarget", {"targetId": p["id"]}) for p in pages]
+                for msg_id, (method, params) in enumerate(calls, 1):
+                    await bws.send_json({"id": msg_id, "method": method, "params": params})
+                    async with asyncio.timeout(5.0):
+                        async for msg in bws:
+                            if msg.type == WSMsgType.TEXT and json.loads(msg.data).get("id") == msg_id:
+                                break
+
     async def list_pages(self) -> list[dict[str, Any]]:
         """Page targets with a debugger URL, newest first as Chrome reports them."""
         try:
@@ -346,6 +399,7 @@ def _chrome_shell_html(initial_url: str, title: str, with_media: bool = False) -
             "<button class='ipad-btn' id='goBtn' type='button' data-pull-close>Go</button>"
             "<button class='ipad-btn ipad-btn-secondary' id='waBtn' type='button' data-pull-close>WhatsApp</button>"
             "<button class='ipad-btn ipad-btn-secondary' id='kbdBtn' type='button' data-pull-close>Keyboard</button>"
+            "<button class='ipad-btn ipad-btn-danger' id='restartBtn' type='button' data-pull-close>Restart</button>"
             "<button class='ipad-btn ipad-btn-success' id='winBtn' type='button' style='display:none'>"
             "Show call</button>"
             "</div></div>",
@@ -439,6 +493,12 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
                     continue
                 ev = json.loads(imsg.data)
                 cdp_ws = current["cdp"]
+                if ev.get("action") == "restartTab":
+                    await mgr.restart_tab(restart_url(ev.get("url")))
+                    if not ws.closed:
+                        await ws.send_json({"type": "restarted"})
+                        await ws.close()
+                    return
                 if ev.get("action") == "viewport":
                     view[:] = clamp_viewport(ev.get("width"), ev.get("height"))
                     if cdp_ws is not None and not cdp_ws.closed:
@@ -495,6 +555,13 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
                     finally:
                         poll.cancel()
 
+        async def watch_hang(page_ws_url: str) -> None:
+            watch = HangWatch()
+            while not ws.closed:
+                await asyncio.sleep(HANG_CHECK_SECONDS)
+                if watch.note(await page_responds(page_ws_url)) and not ws.closed:
+                    await ws.send_json({"type": "hung"})
+
         async def poll_for_switch(target_id: str) -> None:
             while True:
                 await asyncio.sleep(0.5)
@@ -535,10 +602,12 @@ def register_chrome_routes(app: web.Application, config: HubConfig) -> None:
                         current["cdp"] = cdp_ws
                         relay = asyncio.create_task(cdp_to_ipad(cdp_ws))
                         watcher = asyncio.create_task(wait_for_switch(target["id"]))
+                        hang = asyncio.create_task(watch_hang(target["webSocketDebuggerUrl"]))
                         await asyncio.wait({reader, relay, watcher}, return_when=asyncio.FIRST_COMPLETED)
                         current["cdp"] = None
                         relay.cancel()
                         watcher.cancel()
+                        hang.cancel()
         finally:
             reader.cancel()
 

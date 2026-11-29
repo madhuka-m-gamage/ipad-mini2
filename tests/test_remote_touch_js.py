@@ -13,7 +13,8 @@ STUBS = """
 var out = {}; var sent = []; var els = {};
 function makeEl() {
   return { handlers: {}, style: {}, value: "", textContent: "", className: "", width: 100, height: 100,
-           addEventListener: function (t, fn) { this.handlers[t] = fn; }, appendChild: function () {},
+           addEventListener: function (t, fn) { this.handlers[t] = fn; }, children: [],
+           appendChild: function (c) { this.children.push(c); },
            getBoundingClientRect: function () { return { left: 0, top: 0, width: 100, height: 100 }; },
            focus: function () { this.focused = true; }, blur: function () { this.focused = false; },
            setSelectionRange: function () {}, classList: { toggle: function () {} } };
@@ -21,7 +22,7 @@ function makeEl() {
 var document = { getElementById: function (id) { return (els[id] = els[id] || makeEl()); },
                  createElement: makeEl, body: makeEl(), execCommand: function () {},
                  addEventListener: function () {} };
-function WebSocket() { this.readyState = 1; this.send = function (m) { sent.push(JSON.parse(m).action); }; }
+function WebSocket() { window.lastWs = this; this.readyState = 1; this.send = function (m) { sent.push(JSON.parse(m).action); }; }
 function XMLHttpRequest() {
   this.open = function () {};
   this.send = function () {
@@ -29,8 +30,10 @@ function XMLHttpRequest() {
     if (this.onreadystatechange) { this.onreadystatechange(); }
   };
 }
-var window = { location: { protocol: "http:", host: "x", pathname: "/call/abc" }, addEventListener: function () {},
-  IpadUI: { frameSink: function () { return { push: function () {} }; }, onLayout: function () {},
+var reloaded = 0; var confirmAnswer = true;
+function confirm() { return confirmAnswer; }
+var window = { location: { protocol: "http:", host: "x", pathname: "/call/abc", reload: function () { reloaded++; } }, addEventListener: function () {}, confirm: confirm,
+  IpadUI: { openBar: function () { out.barOpened = true; }, refresh: function () {}, frameSink: function () { return { push: function () {} }; }, onLayout: function () {},
             coalesce: function (fn) {
               var last = null;
               return { add: function (a, b, x, y) { last = [a, b, x, y]; },
@@ -84,3 +87,28 @@ def test_copy_link_releases_focus_so_the_panel_can_auto_hide():
       out.focused = els.shareUrlBox.focused;
     """)
     assert out["focused"] is False
+
+
+def test_chrome_restart_button_asks_first_then_restarts_and_reloads():
+    out = run_js(CHROME_JS, """
+      confirmAnswer = false; els.restartBtn.onclick(); out.declined = sent.slice();
+      confirmAnswer = true; els.restartBtn.onclick(); out.accepted = sent.slice();
+      window.lastWs.onmessage({ data: JSON.stringify({ type: "restarted" }) });
+      out.reloaded = reloaded;
+    """)
+    assert out["declined"] == []
+    assert out["accepted"] == ["restartTab"]
+    assert out["reloaded"] == 1
+
+
+def test_chrome_hung_message_offers_restart_from_the_banner():
+    out = run_js(CHROME_JS, """
+      window.lastWs.onmessage({ data: JSON.stringify({ type: "hung" }) });
+      var banner = document.body.children[document.body.children.length - 2];
+      out.opened = !!out.barOpened;
+      out.banner = banner.textContent;
+      banner.onclick(); out.sent = sent.slice();
+    """)
+    assert out["opened"] is True
+    assert "not responding" in out["banner"]
+    assert out["sent"] == ["restartTab"]
